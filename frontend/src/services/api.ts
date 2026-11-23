@@ -227,6 +227,50 @@ export const backupService = {
 };
 
 // ---------------------------------------------------------------------------
+// Reports service
+// ---------------------------------------------------------------------------
+
+export const reportsService = {
+  placement: (params?: {
+    company?: string;
+    branch?: string;
+    status?: string;
+    date_from?: string;
+    date_to?: string;
+  }) =>
+    api.get<Blob>("/reports/placement", {
+      params,
+      responseType: "blob",
+    }),
+  company: (companyName: string) =>
+    api.get<Blob>(`/reports/company/${encodeURIComponent(companyName)}`, {
+      responseType: "blob",
+    }),
+  branch: (branchName: string) =>
+    api.get<Blob>(`/reports/branch/${encodeURIComponent(branchName)}`, {
+      responseType: "blob",
+    }),
+};
+
+// ---------------------------------------------------------------------------
+// Scheduler service
+// ---------------------------------------------------------------------------
+
+export const schedulerService = {
+  status: () => api.get<SchedulerStatus>("/scheduler/status"),
+  start: () => api.post<{ message: string; running: boolean }>("/scheduler/start"),
+  stop: () => api.post<{ message: string; running: boolean }>("/scheduler/stop"),
+  poll: () =>
+    api.post<{ message: string; summary: GmailProcessSummary }>("/scheduler/poll"),
+  pollStatus: () => api.get<PollStatus>("/scheduler/poll-status"),
+  updatePollStatus: (data: {
+    polling_enabled?: boolean;
+    poll_interval_minutes?: number;
+  }) =>
+    api.post<PollStatus>("/scheduler/poll-status", data),
+};
+
+// ---------------------------------------------------------------------------
 // Scheduler service
 // ---------------------------------------------------------------------------
 

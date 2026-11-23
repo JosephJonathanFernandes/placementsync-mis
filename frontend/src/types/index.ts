@@ -174,3 +174,14 @@ export interface PollStatus {
   poll_interval_minutes: number;
   last_polled_at: string | null;
 }
+
+export interface NotificationMessage {
+  type: string;
+  [key: string]: any;
+}
+
+export interface ReportType {
+  type: "placement" | "company" | "branch";
+  name?: string;
+  filters?: Record<string, string>;
+}

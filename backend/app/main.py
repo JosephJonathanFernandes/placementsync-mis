@@ -1,8 +1,13 @@
 """PlacementSync FastAPI application."""
 
+from __future__ import annotations
+
 from fastapi import FastAPI, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.openapi.docs import get_swagger_ui_html, get_redoc_html
+from fastapi.openapi.utils import get_openapi
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -16,7 +21,9 @@ from app.api.routes import (
     excel,
     extraction,
     gmail,
+    notifications,
     records,
+    reports,
     scheduler,
 )
 from app.core.config import settings
@@ -25,8 +32,66 @@ from app.core.logging import logger
 
 app = FastAPI(
     title="PlacementSync",
-    description="Intelligent Placement Email Extractor & Tracker",
-    version="1.0.0-phase1",
+    description="""
+    # PlacementSync — Intelligent Placement Information Management System
+
+    Automate placement record entry from college placement coordinator emails
+    with human verification, Excel register, and analytics dashboard.
+
+    ## Features
+
+    * **Email Processing**: Upload `.eml` files or connect via Gmail OAuth 2.0
+    * **Classification**: Automatic email classification (selection, shortlisting, interview, offer letter, general, unrelated)
+    * **Extraction**: Rule-based extraction of company, student names, roles, CTC, branches, registration numbers
+    * **Attachments**: PDF and DOCX attachment text extraction
+    * **Human Verification**: Review and approve/reject extraction results before recording
+    * **Database**: SQLite (dev) / PostgreSQL (production) with normalized schema
+    * **Excel**: Append-only placement register with duplicate avoidance
+    * **Dashboard**: Recharts-powered analytics with branch, company, and package statistics
+    * **Audit Logs**: Complete change history for all placement records
+    * **Backup & Recovery**: Database and Excel backup/restore
+    * **Authentication**: JWT-based auth with role-based access control (admin, placement_officer, viewer)
+    * **Automation**: Scheduled email polling via APScheduler
+    * **Bulk Operations**: Approve/reject multiple extraction results at once
+
+    ## Authentication
+
+    Most endpoints require JWT authentication. Obtain a token via `/api/auth/login`
+    and include it in the `Authorization: Bearer <token>` header.
+
+    ## Rate Limits
+
+    None currently configured. Contact administrator for production rate limits.
+
+    ## Support
+
+    Open an issue on GitHub for bugs or feature requests.
+    """,
+    version="1.0.0-phase8",
+    contact={
+        "name": "PlacementSync Support",
+        "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/issues",
+    },
+    license_info={
+        "name": "Internal Use",
+        "url": "https://github.com/JosephJonathanFernandes/placementsync-mis",
+    },
+    servers=[
+        {"url": "http://localhost:8000", "description": "Development server"},
+        {"url": "https://api.placementsync.example.com", "description": "Production server"},
+    ],
+    openapi_tags=[
+        {"name": "health", "description": "Health check endpoint"},
+        {"name": "auth", "description": "Authentication: login, register, user management, Gmail OAuth"},
+        {"name": "emails", "description": "Email upload and management"},
+        {"name": "extraction", "description": "Information extraction and human review workflow"},
+        {"name": "records", "description": "Placement records and dashboard statistics"},
+        {"name": "excel", "description": "Excel placement register export"},
+        {"name": "gmail", "description": "Gmail OAuth and email fetching"},
+        {"name": "scheduler", "description": "Automatic email polling scheduler"},
+        {"name": "audit", "description": "Audit log entries"},
+        {"name": "backup", "description": "Database and Excel backup/restore"},
+    ],
 )
 
 app.add_middleware(
@@ -35,6 +100,11 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=["*"],
 )
 
 app.include_router(audit.router)
@@ -46,6 +116,8 @@ app.include_router(records.router)
 app.include_router(excel.router)
 app.include_router(gmail.router)
 app.include_router(scheduler.router)
+app.include_router(notifications.router)
+app.include_router(reports.router)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -108,3 +180,55 @@ def health(db: Session = Depends(get_db)):
             "database": "connected" if db_ok else "disconnected",
         },
     )
+
+
+@app.get("/docs", include_in_schema=False)
+async def custom_swagger_ui_html():
+    return get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title="PlacementSync API Documentation",
+        swagger_ui_parameters={"deepLinking": True, "displayRequestDuration": True},
+    )
+
+
+@app.get("/redoc", include_in_schema=False)
+async def custom_redoc_html():
+    return get_redoc_html(
+        openapi_url="/openapi.json",
+        title="PlacementSync API Documentation",
+    )
+
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    openapi_schema = get_openapi(
+        title="PlacementSync",
+        version="1.0.0-phase8",
+        description=app.description,
+        routes=app.routes,
+        servers=app.servers,
+    )
+    openapi_schema["info"]["x-logo"] = {
+        "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/raw/main/docs/logo.png",
+        "altText": "PlacementSync Logo",
+    }
+    openapi_schema["components"]["securitySchemes"] = {
+        "BearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": "Enter your JWT access token obtained from /api/auth/login",
+        }
+    }
+    # Apply bearer auth to all endpoints except health, auth, and docs
+    for path, methods in openapi_schema["paths"].items():
+        if not path.startswith("/api/auth") and path not in ["/health", "/docs", "/redoc", "/openapi.json"]:
+            for method in methods:
+                if methods[method].get("security") is None:
+                    methods[method]["security"] = [{"BearerAuth": []}]
+    app.openapi_schema = openapi_schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi
