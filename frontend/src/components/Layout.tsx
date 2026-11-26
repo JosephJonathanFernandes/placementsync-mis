@@ -9,10 +9,13 @@ import {
   Save,
   LogOut,
   User,
+  FileText as FileTextIcon,
+  Bell,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { removeToken } from "@/services/api";
+import { useNotifications } from "@/hooks/useNotifications";
 
 const cn = (...classes: string[]) => twMerge(clsx(classes));
 
@@ -23,6 +26,7 @@ const NAV = [
   { name: "Placement Register", href: "/register", icon: Table },
   { name: "Audit Log", href: "/audit", icon: FileText },
   { name: "Backup", href: "/backup", icon: Save },
+  { name: "Reports", href: "/reports", icon: FileTextIcon },
   { name: "Settings", href: "/settings", icon: Settings },
 ];
 
@@ -31,6 +35,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const token = localStorage.getItem("placementsync_token");
   const user = localStorage.getItem("placementsync_user");
+  const { notifications, unreadCount, markAsRead } = useNotifications();
 
   const handleLogout = () => {
     removeToken();
@@ -45,6 +50,36 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <span className="text-sm font-medium text-gray-700 hidden sm:block">
           {user ? JSON.parse(user).username : "User"}
         </span>
+      </div>
+      <div className="relative">
+        <button
+          onClick={markAsRead}
+          className="relative"
+          title="View notifications"
+        >
+          <Bell className="h-5 w-5 text-gray-600 hover:text-indigo-600" />
+          {unreadCount > 0 && (
+            <span className="absolute top-1 right-1 h-4 w-4 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center">
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
+          )}
+        </button>
+        <div className="absolute right-0 mt-2 w-72 bg-white border border-gray-200 rounded-lg shadow-lg z-50 hidden md:block">
+          <div className="p-3 border-b border-gray-100">
+            <h3 className="text-sm font-semibold text-gray-700">Notifications</h3>
+            <p className="text-xs text-gray-500">{unreadCount} unread</p>
+          </div>
+          <div className="max-h-60 overflow-y-auto">
+            {notifications.slice(0, 10).map((n, i) => (
+              <div key={i} className="p-3 border-b border-gray-50 hover:bg-gray-50">
+                <p className="text-xs font-medium text-gray-900">{n.message || n.type}</p>
+                <p className="text-xs text-gray-500">
+                  {new Date(n.timestamp || Date.now()).toLocaleTimeString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
       <button
         onClick={handleLogout}

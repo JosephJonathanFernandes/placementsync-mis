@@ -75,11 +75,9 @@ api.interceptors.response.use(
 // ---------------------------------------------------------------------------
 
 export const authService = {
-  login: (data: LoginRequest) =>
-    api.post<Token>("/auth/login", data),
+  login: (data: LoginRequest) => api.post<Token>("/auth/login", data),
 
-  register: (data: UserCreate) =>
-    api.post<UserOut>("/auth/register", data),
+  register: (data: UserCreate) => api.post<UserOut>("/auth/register", data),
 
   me: () => api.get<UserOut>("/auth/me"),
 
@@ -92,7 +90,8 @@ export const authService = {
   updateUser: (id: number, data: UserUpdate) =>
     api.put<UserOut>(`/auth/users/${id}`, data),
 
-  deleteUser: (id: number) => api.delete<{ message: string }>(`/auth/users/${id}`),
+  deleteUser: (id: number) =>
+    api.delete<{ message: string }>(`/auth/users/${id}`),
 };
 
 // ---------------------------------------------------------------------------
@@ -125,6 +124,22 @@ export const extractionService = {
     api.post<ExtractionResultOut>(`/extraction/${id}/approve`, action),
   reject: (id: number, action: ApprovalAction) =>
     api.post<ExtractionResultOut>(`/extraction/${id}/reject`, action),
+
+  bulkApprove: (resultIds: number[], editedCompany?: string) =>
+    api.post<{
+      message: string;
+      approved_count: number;
+      errors: string[];
+    }>("/extraction/bulk/approve", {
+      result_ids: resultIds,
+      edited_company: editedCompany,
+    }),
+
+  bulkReject: (resultIds: number[]) =>
+    api.post<{
+      message: string;
+      rejected_count: number;
+    }>("/extraction/bulk/reject", { result_ids: resultIds }),
 };
 
 // ---------------------------------------------------------------------------
@@ -271,24 +286,6 @@ export const schedulerService = {
 };
 
 // ---------------------------------------------------------------------------
-// Scheduler service
-// ---------------------------------------------------------------------------
-
-export const schedulerService = {
-  status: () => api.get<SchedulerStatus>("/scheduler/status"),
-  start: () => api.post<{ message: string; running: boolean }>("/scheduler/start"),
-  stop: () => api.post<{ message: string; running: boolean }>("/scheduler/stop"),
-  poll: () =>
-    api.post<{ message: string; summary: GmailProcessSummary }>("/scheduler/poll"),
-  pollStatus: () => api.get<PollStatus>("/scheduler/poll-status"),
-  updatePollStatus: (data: {
-    polling_enabled?: boolean;
-    poll_interval_minutes?: number;
-  }) =>
-    api.post<PollStatus>("/scheduler/poll-status", data),
-};
-
-// ---------------------------------------------------------------------------
 // Bulk extraction operations
 // ---------------------------------------------------------------------------
 
@@ -299,6 +296,7 @@ export const bulkExtractionService = {
       approved_count: number;
       errors: string[];
     }>("/extraction/bulk/approve", { result_ids: resultIds, edited_company: editedCompany }),
+
   reject: (resultIds: number[]) =>
     api.post<{
       message: string;

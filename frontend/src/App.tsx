@@ -8,6 +8,7 @@ import { Settings } from "@/pages/Settings";
 import { Audit } from "@/pages/Audit";
 import { Backup as BackupPage } from "@/pages/Backup";
 import { Login } from "@/pages/Login";
+import { Reports } from "@/pages/Reports";
 import { getToken } from "@/services/api";
 
 // Wrapper that requires authentication
@@ -73,6 +74,7 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="/reports" element={<Layout><Reports /></Layout>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
