@@ -17,6 +17,8 @@ from app.api.routes import (
     audit,
     auth,
     backup,
+    communication,
+    drive,
     emails,
     excel,
     extraction,
@@ -26,6 +28,7 @@ from app.api.routes import (
     reports,
     scheduler,
     student_portal,
+    tracking,
 )
 from app.core.config import settings
 from app.core.database import Base, create_all, get_engine
@@ -120,6 +123,9 @@ app.include_router(scheduler.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
 app.include_router(student_portal.router)
+app.include_router(drive.router)
+app.include_router(communication.router)
+app.include_router(tracking.router)
 
 
 @app.exception_handler(SQLAlchemyError)
