@@ -21,6 +21,7 @@ from app.api.routes import (
     communication,
     drive,
     emails,
+    email_send,
     excel,
     extraction,
     gmail,
@@ -128,6 +129,7 @@ app.include_router(drive.router)
 app.include_router(communication.router)
 app.include_router(tracking.router)
 app.include_router(bulk_import.router)
+app.include_router(email_send.router)
 
 
 @app.exception_handler(SQLAlchemyError)

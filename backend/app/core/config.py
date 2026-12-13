@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_file: str = "./logs/placement_sync.log"
 
+    # SMTP Configuration (for sending emails)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"
