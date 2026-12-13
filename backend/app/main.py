@@ -17,6 +17,7 @@ from app.api.routes import (
     audit,
     auth,
     backup,
+    bulk_import,
     communication,
     drive,
     emails,
@@ -126,6 +127,7 @@ app.include_router(student_portal.router)
 app.include_router(drive.router)
 app.include_router(communication.router)
 app.include_router(tracking.router)
+app.include_router(bulk_import.router)
 
 
 @app.exception_handler(SQLAlchemyError)
