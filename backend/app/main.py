@@ -25,6 +25,7 @@ from app.api.routes import (
     records,
     reports,
     scheduler,
+    student_portal,
 )
 from app.core.config import settings
 from app.core.database import Base, create_all, get_engine
@@ -118,6 +119,7 @@ app.include_router(gmail.router)
 app.include_router(scheduler.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
+app.include_router(student_portal.router)
 
 
 @app.exception_handler(SQLAlchemyError)

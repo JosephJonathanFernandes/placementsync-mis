@@ -8,6 +8,7 @@ from app.models.extraction_result import ExtractionResult  # noqa: F401
 from app.models.gmail_credentials import GmailCredential  # noqa: F401
 from app.models.placement_record import PlacementRecord  # noqa: F401
 from app.models.student import Student  # noqa: F401
+from app.models.student_user import OfferLetter, StudentPlacementRecord, StudentUser  # noqa: F401
 from app.models.user import User  # noqa: F401
 
 __all__ = [
@@ -20,4 +21,7 @@ __all__ = [
     "GmailCredential",
     "AuditLog",
     "User",
+    "StudentUser",
+    "StudentPlacementRecord",
+    "OfferLetter",
 ]

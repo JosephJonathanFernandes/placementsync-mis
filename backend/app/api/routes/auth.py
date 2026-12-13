@@ -26,6 +26,7 @@ from fastapi.responses import RedirectResponse
 
 from app.api.deps import (
     CurrentUser,
+    get_current_student_user,
     get_current_user,
     require_admin,
     require_placement_officer,
@@ -35,6 +36,11 @@ from app.core.database import get_db
 from app.core.logging import logger
 from app.models.gmail_credentials import GmailCredential
 from app.models.user import User
+from app.schemas.student_user import (
+    StudentUserCreate,
+    StudentUserLogin,
+    StudentUserOut,
+)
 from app.schemas.user import (
     LoginRequest,
     Token,
@@ -392,6 +398,93 @@ def gmail_disconnect(current_user: CurrentUser, db: Session = Depends(get_db)):
     db.commit()
     logger.info("Gmail disconnected for user %s", current_user.username)
     return {"message": "Gmail account disconnected"}
+
+
+# ---------------------------------------------------------------------------
+# Student authentication endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/student/register",
+    response_model=StudentUserOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new student account",
+)
+def register_student(
+    user_in: StudentUserCreate,
+    db: Session = Depends(get_db),
+) -> StudentUserOut:
+    """Register a new student. First student becomes admin-equivalent for their own data."""
+    existing = db.query(StudentUser).filter(StudentUser.email == user_in.email).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        )
+    existing_roll = (
+        db.query(StudentUser).filter(StudentUser.roll_number == user_in.roll_number).first()
+    )
+    if existing_roll:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Roll number already registered",
+        )
+
+    user = StudentUser(
+        username=user_in.email,
+        email=user_in.email,
+        password_hash=hash_password(user_in.password),
+        name=user_in.name,
+        roll_number=user_in.roll_number,
+        branch=user_in.branch,
+        academic_year=user_in.academic_year,
+        cgpa=user_in.cgpa,
+        phone=user_in.phone,
+        is_active=True,
+        is_verified=False,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    logger.info("Student registered: %s (%s)", user.email, user.roll_number)
+    return user
+
+
+@router.post(
+    "/student/login",
+    response_model=Token,
+    summary="Student login with email/password, returns JWT access token",
+)
+def student_login(user_in: StudentUserLogin, db: Session = Depends(get_db)) -> Token:
+    """Authenticate a student and return a JWT access token."""
+    user = db.query(StudentUser).filter(StudentUser.email == user_in.email).first()
+    if not user or not verify_password(user_in.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Student account is inactive",
+        )
+    access_token = create_access_token(
+        data={"user_id": user.id, "username": user.email, "user_type": "student"}
+    )
+    logger.info("Student logged in: %s", user.email)
+    return Token(access_token=access_token)
+
+
+@router.get(
+    "/student/me",
+    response_model=StudentUserOut,
+    summary="Get current authenticated student info",
+)
+def get_current_student(current_user: StudentUserDep) -> StudentUserOut:
+    """Get the currently authenticated student's profile."""
+    return current_user
 
 
 # ---------------------------------------------------------------------------

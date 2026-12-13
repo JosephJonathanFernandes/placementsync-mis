@@ -32,6 +32,17 @@ from app.schemas.student import (  # noqa: F401
     StudentUpdate,
     StudentWithPlacements,
 )
+from app.schemas.student_user import (  # noqa: F401
+    StudentPlacementRecordBase,
+    StudentPlacementRecordCreate,
+    StudentPlacementRecordOut,
+    StudentPlacementRecordUpdate,
+    StudentUserCreate,
+    StudentUserLogin,
+    StudentUserOut,
+    StudentUserUpdate,
+    VerificationResult,
+)
 from app.schemas.user import (  # noqa: F401
     LoginRequest,
     Token,
@@ -61,11 +72,19 @@ __all__ = [
     "StudentCreate",
     "StudentOut",
     "StudentUpdate",
-    "StudentWithPlacements",
+    "StudentPlacementRecordBase",
+    "StudentPlacementRecordCreate",
+    "StudentPlacementRecordOut",
+    "StudentPlacementRecordUpdate",
+    "StudentUserCreate",
+    "StudentUserLogin",
+    "StudentUserOut",
+    "StudentUserUpdate",
     "Token",
     "TokenData",
     "UserBase",
     "UserCreate",
     "UserOut",
     "UserUpdate",
+    "VerificationResult",
 ]
