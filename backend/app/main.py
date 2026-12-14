@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db  # noqa: F401  (ensured importable)
 from app.api.routes import (
+    analytics,
     audit,
     auth,
     backup,
@@ -130,6 +131,7 @@ app.include_router(communication.router)
 app.include_router(tracking.router)
 app.include_router(bulk_import.router)
 app.include_router(email_send.router)
+app.include_router(analytics.router)
 
 
 @app.exception_handler(SQLAlchemyError)
