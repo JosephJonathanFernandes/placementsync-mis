@@ -212,7 +212,7 @@ Gmail after rotating it.
 
 GitHub Actions runs on every push to `main`:
 
-- **Backend**: installs dependencies, runs the **110** tests
+- **Backend**: installs dependencies and runs the **118** tests — the 113-test SQLite suite plus 5 live PostgreSQL checks against the `postgres:15-alpine` service (`TEST_DATABASE_URL`)
 - **Frontend**: installs dependencies, runs `tsc` type-check and a production build
 
 The suite includes `tests/test_startup.py`, which boots the app through its real

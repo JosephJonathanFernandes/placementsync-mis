@@ -283,7 +283,8 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 102 passing tests**
+**Total: 118 tests** — 113 locally, plus 5 live PostgreSQL checks that skip
+without a server and run in CI
 
 Phase 21 test files:
 
@@ -293,7 +294,9 @@ Phase 21 test files:
 | `test_drives.py` | Officer-only creation, 404s, CGPA/branch eligibility, duplicate application, `/my/applications` route-order regression, stage transitions |
 | `test_analytics.py` | Dashboard aggregation, package bands, branch averages, repeat recruiters, trends, funnel, prediction, viewer 403 |
 | `test_bulk_import.py` | Header aliases, in-file duplicate skipping, unreadable dates, missing name column, empty file, audit entry |
-| `test_reports.py` | PDF output, `status` filter regression (shadowed `fastapi.status`), company/branch reports, auth |**
+| `test_reports.py` | PDF output, `status` filter regression (shadowed `fastapi.status`), company/branch reports, auth |
+| `test_startup.py` | Real lifespan boot, scheduler user selection, dev/prod `SECRET_KEY` behaviour |
+| `test_postgres_dialect.py` | DDL compiles for PostgreSQL; analytics, funnel and drive ordering run against a real Postgres when `TEST_DATABASE_URL` is set |**
 
 ## Phase 21 — Portal ↔ register integration
 
@@ -375,7 +378,7 @@ Two bugs hid here for a while:
 
 - `TestClient(app)` used **without** a context manager does not run startup or
   shutdown handlers, so a `NameError` in the startup path (`validate_settings`
-  was never imported) passed 102 tests while `uvicorn app.main:app` crashed
+  was never imported) passed the whole suite while `uvicorn app.main:app` crashed
   immediately. `tests/test_startup.py` now enters `with TestClient(app)` so the
   lifespan is exercised for real.
 - The scheduler used to create a job for **every** active user, including those

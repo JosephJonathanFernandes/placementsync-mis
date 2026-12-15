@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-118%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -56,7 +56,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (102 passing) |
+| Tests | pytest (113 locally, 118 in CI) |
 
 ## Project structure
 
@@ -71,7 +71,7 @@ placement-sync/
 │   │   ├── schemas/          # Pydantic schemas
 │   │   └── services/         # classification, email, excel, extraction, gmail, attachment,
 │   │                         # analytics, reports, bulk_import, notification
-│   ├── tests/                # 102 tests
+│   ├── tests/                # 113 local tests (118 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -171,7 +171,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**102 tests passing** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing and PDF reports.
+**118 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports and PostgreSQL compatibility.
+
+Locally the suite reports `113 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service, so all 118 run there.
 
 ## Roles and the two sign-in pages
 
@@ -288,7 +290,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 12–15 — Gmail extraction hardening, API docs, templates, dashboard cards, filter bar
 - [x] Phase 16–17 — Bulk import, Gmail API, outbound email, security headers
 - [x] Phase 18–20 — Advanced analytics dashboard
-- [x] Phase 21 — Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening (102 tests)
+- [x] Phase 21 — Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening (118 tests)
 
 ### Verified-not-stubbed
 
@@ -303,7 +305,7 @@ because they only appear when the app is a real server:
 
 - **`uvicorn app.main:app` crashed on startup** — `validate_settings` was called
   but never imported. `TestClient(app)` without a context manager skips startup
-  handlers, so 102 tests passed while the documented run command was broken.
+  handlers, so the whole suite passed while the documented run command was broken.
   `tests/test_startup.py` now boots through the real lifespan.
 - **The production frontend container served a broken app** — its nginx had no
   `/api` proxy (every request 404'd) and no SPA fallback (refreshing `/student`

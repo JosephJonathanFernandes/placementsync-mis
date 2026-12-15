@@ -25,7 +25,12 @@ jobs:
           --health-retries 5
 
     env:
+      # The suite itself is pinned to SQLite by tests/conftest.py (fast and
+      # hermetic). TEST_DATABASE_URL is what the live PostgreSQL checks use —
+      # without it they skip, which is how the workflow previously managed to
+      # claim PostgreSQL coverage while never touching the service.
       DATABASE_URL: postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test
+      TEST_DATABASE_URL: postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test
       EXCEL_FILE_PATH: ./exports/placement_register.xlsx
       ACADEMIC_YEAR: 2024-25
       GOOGLE_CLIENT_ID: test-client-id.apps.googleusercontent.com
@@ -53,10 +58,10 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run backend tests
+      - name: Run backend tests (SQLite suite + live PostgreSQL checks)
         run: |
           cd backend
-          python -m pytest tests/ -v
+          python -m pytest tests/ -v -rs
 
   frontend:
     runs-on: ubuntu-latest
