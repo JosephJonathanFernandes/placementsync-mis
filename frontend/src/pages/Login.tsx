@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { authService } from "@/services/api";
 import { setToken } from "@/services/api";
 import { Panel } from "@/components/Panel";
@@ -77,6 +77,15 @@ export function Login() {
         </form>
         <p className="mt-6 text-sm text-gray-500 text-center">
           Don't have an account? Contact your administrator to create one.
+        </p>
+        <p className="mt-2 text-sm text-gray-500 text-center">
+          Are you a student?{" "}
+          <Link
+            to="/student/login"
+            className="font-semibold text-indigo-600 hover:text-indigo-700"
+          >
+            Sign in to the student portal
+          </Link>
         </p>
       </Panel>
     </div>

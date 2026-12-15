@@ -36,6 +36,7 @@ from app.schemas.drive import (  # noqa: F401
     DriveApplicationBase,
     DriveApplicationCreate,
     DriveApplicationOut,
+    DriveApplicationUpdate,
     DriveStageBase,
     DriveStageCreate,
     DriveStageOut,
@@ -68,6 +69,8 @@ from app.schemas.student_user import (  # noqa: F401
     StudentUserLogin,
     StudentUserOut,
     StudentUserUpdate,
+    SubmissionCreate,
+    SubmissionOut,
     VerificationResult,
 )
 from app.schemas.tracking import (  # noqa: F401
@@ -107,6 +110,7 @@ __all__ = [
     "DriveApplicationBase",
     "DriveApplicationCreate",
     "DriveApplicationOut",
+    "DriveApplicationUpdate",
     "DriveStageBase",
     "DriveStageCreate",
     "DriveStageOut",
@@ -155,6 +159,8 @@ __all__ = [
     "StudentUserLogin",
     "StudentUserOut",
     "StudentUserUpdate",
+    "SubmissionCreate",
+    "SubmissionOut",
     "Token",
     "TokenData",
     "UserBase",

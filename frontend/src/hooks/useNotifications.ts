@@ -1,59 +1,90 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { getToken } from "@/services/api";
 
 interface NotificationMessage {
   type: string;
+  message?: string;
+  timestamp?: string;
   [key: string]: any;
+}
+
+/**
+ * Resolve the notification WebSocket URL.
+ *
+ * In development Vite serves the SPA on :5173 and proxies /api to the backend,
+ * so the socket must point at the backend host directly. In production the SPA
+ * and API share an origin, so the page protocol/host is correct. An explicit
+ * VITE_WS_URL always wins.
+ */
+function resolveSocketUrl(token: string): string {
+  const override = import.meta.env.VITE_WS_URL as string | undefined;
+  if (override) {
+    return `${override.replace(/\/$/, "")}/api/notifications/ws?token=${encodeURIComponent(token)}`;
+  }
+
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const isDev = window.location.port === "5173";
+
+  if (isDev) {
+    const devHost =
+      (import.meta.env.VITE_DEV_API_HOST as string | undefined) ?? "localhost:8000";
+    return `ws://${devHost}/api/notifications/ws?token=${encodeURIComponent(token)}`;
+  }
+
+  return `${protocol}//${window.location.host}/api/notifications/ws?token=${encodeURIComponent(token)}`;
 }
 
 export function useNotifications() {
   const [notifications, setNotifications] = useState<NotificationMessage[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [connected, setConnected] = useState(false);
-  const [ws, setWs] = useState<WebSocket | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     const token = getToken();
     if (!token) return;
 
-    const ws = new WebSocket(
-      `ws://localhost:8000/api/notifications/ws?token=${encodeURIComponent(token)}`
-    );
+    let closedByUs = false;
+    let retryTimer: number | undefined;
 
-    ws.onopen = () => {
-      setConnected(true);
-      console.log("WebSocket connected");
-    };
+    const connect = () => {
+      const socket = new WebSocket(resolveSocketUrl(token));
+      socketRef.current = socket;
 
-    ws.onmessage = (event) => {
-      try {
-        const message: NotificationMessage = JSON.parse(event.data);
-        setNotifications((prev) => [message, ...prev].slice(0, 50));
-        if (message.type !== "pong") {
+      socket.onopen = () => setConnected(true);
+
+      socket.onmessage = (event) => {
+        try {
+          const message: NotificationMessage = JSON.parse(event.data);
+          if (message.type === "pong") return;
+          setNotifications((prev) => [message, ...prev].slice(0, 50));
           setUnreadCount((prev) => prev + 1);
+        } catch (err) {
+          console.error("Failed to parse WebSocket message:", err);
         }
-      } catch (err) {
-        console.error("Failed to parse WebSocket message:", err);
-      }
+      };
+
+      socket.onclose = () => {
+        setConnected(false);
+        socketRef.current = null;
+        if (!closedByUs) {
+          retryTimer = window.setTimeout(connect, 5000);
+        }
+      };
+
+      socket.onerror = () => {
+        // onclose fires next and schedules the retry.
+        socket.close();
+      };
     };
 
-    ws.onclose = () => {
-      setConnected(false);
-      setWs(null);
-      // Reconnect after 5 seconds
-      setTimeout(() => {
-        // Reconnection would need a new component mount or explicit call
-      }, 5000);
-    };
-
-    ws.onerror = (error) => {
-      console.error("WebSocket error:", error);
-    };
-
-    setWs(ws);
+    connect();
 
     return () => {
-      ws.close();
+      closedByUs = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      socketRef.current?.close();
+      socketRef.current = null;
     };
   }, []);
 
@@ -63,10 +94,10 @@ export function useNotifications() {
   }, []);
 
   const sendPing = useCallback(() => {
-    if (ws) {
-      ws.send(JSON.stringify({ type: "ping" }));
+    if (socketRef.current?.readyState === WebSocket.OPEN) {
+      socketRef.current.send(JSON.stringify({ type: "ping" }));
     }
-  }, [ws]);
+  }, []);
 
   return {
     notifications,

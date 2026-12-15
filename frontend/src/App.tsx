@@ -9,9 +9,14 @@ import { Audit } from "@/pages/Audit";
 import { Backup as BackupPage } from "@/pages/Backup";
 import { Login } from "@/pages/Login";
 import { Reports } from "@/pages/Reports";
-import { getToken } from "@/services/api";
+import { Verification } from "@/pages/Verification";
+import { Drives } from "@/pages/Drives";
+import { Analytics } from "@/pages/Analytics";
+import { StudentLogin } from "@/pages/StudentLogin";
+import { StudentPortal } from "@/pages/StudentPortal";
+import { getStudentToken, getToken } from "@/services/api";
 
-// Wrapper that requires authentication
+// Wrapper that requires a staff session.
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const token = getToken();
   if (!token) {
@@ -20,61 +25,50 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+// Wrapper that requires a student session. Students have their own token so a
+// student can never land in the staff console (and vice versa).
+function StudentRoute({ children }: { children: React.ReactNode }) {
+  const token = getStudentToken();
+  if (!token) {
+    return <Navigate to="/student/login" replace />;
+  }
+  return <>{children}</>;
+}
+
+function StaffPage({ children }: { children: React.ReactNode }) {
+  return (
+    <ProtectedRoute>
+      <Layout>{children}</Layout>
+    </ProtectedRoute>
+  );
+}
+
 export function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
-        <Route path="/" element={<Layout><Dashboard /></Layout>} />
+        <Route path="/student/login" element={<StudentLogin />} />
         <Route
-          path="/inbox"
+          path="/student"
           element={
-            <ProtectedRoute>
-              <Layout><Inbox /></Layout>
-            </ProtectedRoute>
+            <StudentRoute>
+              <StudentPortal />
+            </StudentRoute>
           }
         />
-        <Route
-          path="/review"
-          element={
-            <ProtectedRoute>
-              <Layout><Review /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            <ProtectedRoute>
-              <Layout><Register /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/settings"
-          element={
-            <ProtectedRoute>
-              <Layout><Settings /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/audit"
-          element={
-            <ProtectedRoute>
-              <Layout><Audit /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/backup"
-          element={
-            <ProtectedRoute>
-              <Layout><BackupPage /></Layout>
-            </ProtectedRoute>
-          }
-        />
-        <Route path="/reports" element={<Layout><Reports /></Layout>} />
+
+        <Route path="/" element={<StaffPage><Dashboard /></StaffPage>} />
+        <Route path="/inbox" element={<StaffPage><Inbox /></StaffPage>} />
+        <Route path="/review" element={<StaffPage><Review /></StaffPage>} />
+        <Route path="/register" element={<StaffPage><Register /></StaffPage>} />
+        <Route path="/verification" element={<StaffPage><Verification /></StaffPage>} />
+        <Route path="/drives" element={<StaffPage><Drives /></StaffPage>} />
+        <Route path="/analytics" element={<StaffPage><Analytics /></StaffPage>} />
+        <Route path="/reports" element={<StaffPage><Reports /></StaffPage>} />
+        <Route path="/audit" element={<StaffPage><Audit /></StaffPage>} />
+        <Route path="/backup" element={<StaffPage><BackupPage /></StaffPage>} />
+        <Route path="/settings" element={<StaffPage><Settings /></StaffPage>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

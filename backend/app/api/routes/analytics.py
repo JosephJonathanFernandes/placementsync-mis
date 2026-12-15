@@ -67,9 +67,21 @@ def get_package_distribution(
 def get_repeat_companies(
     current_user: PlacementOfficerUser,
     db: Session = Depends(get_db),
-) -> dict:
+) -> list[dict]:
     """Get companies that hire repeatedly."""
     return analytics_service.get_company_repeat_hiring(db)
+
+
+@router.get(
+    "/funnel",
+    summary="Get the application funnel (placement officer only)",
+)
+def get_funnel(
+    current_user: PlacementOfficerUser,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Application stages plus submission approval counts."""
+    return analytics_service.get_funnel(db)
 
 
 @router.get(
@@ -91,7 +103,7 @@ def get_year_comparison(
 def get_branch_packages(
     current_user: PlacementOfficerUser,
     db: Session = Depends(get_db),
-) -> dict:
+) -> list[dict]:
     """Get branch-wise package statistics."""
     return analytics_service.get_branch_wise_package(db)
 

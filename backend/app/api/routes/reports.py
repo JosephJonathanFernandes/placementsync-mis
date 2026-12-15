@@ -9,6 +9,7 @@ Endpoints:
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import status as http_status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -33,7 +34,7 @@ def generate_placement_report_endpoint(
     current_user: CurrentUser,
     company: str | None = Query(default=None),
     branch: str | None = Query(default=None),
-    status: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -42,16 +43,16 @@ def generate_placement_report_endpoint(
     try:
         pdf_bytes = generate_placement_report(
             db=db,
-            company=company,
-            branch=branch,
-            status=status,
+            company_filter=company,
+            branch_filter=branch,
+            status_filter=status_filter,
             date_from=date_from,
             date_to=date_to,
         )
     except Exception as exc:
         logger.exception("Failed to generate placement report")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate report: {exc}",
         )
 
@@ -77,7 +78,7 @@ def generate_company_report_endpoint(
     except Exception as exc:
         logger.exception("Failed to generate company report")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate report: {exc}",
         )
 
@@ -103,7 +104,7 @@ def generate_branch_report_endpoint(
     except Exception as exc:
         logger.exception("Failed to generate branch report")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to generate report: {exc}",
         )
 

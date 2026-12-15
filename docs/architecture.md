@@ -1,4 +1,4 @@
-# PlacementSync — Architecture (Phases 1-3)
+# PlacementSync — Architecture (Phases 1–21)
 
 ## Overview
 
@@ -7,6 +7,11 @@ information from placement-coordinator emails and maintains a verified placement
 register. Phase 1 delivers the MVP: manual `.eml` upload, rule-based extraction,
 human verification, SQLite storage, and Excel export. Phase 2 adds Gmail OAuth
 and automatic email fetching. Phase 3 adds PDF/DOCX attachment processing.
+
+Phases 4–10 harden the platform (analytics, audit, backup, Docker, auth/RBAC,
+scheduler, WebSocket notifications, PDF reports). Phases 11–21 add the
+student-facing half: a self-service portal whose submissions must pass an
+officer verification queue before they touch the register.
 
 ## Tech stack
 
@@ -278,16 +283,165 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 66 passing tests**
+**Total: 102 passing tests**
 
-## Limitations (after Phase 5)
+Phase 21 test files:
+
+| Test File | Covers |
+|-----------|--------|
+| `test_student_portal.py` | Registration/login, unverified 403, submit → approve → register, reject, duplicate 409, tracker CRUD, offer-letter upload + public verification |
+| `test_drives.py` | Officer-only creation, 404s, CGPA/branch eligibility, duplicate application, `/my/applications` route-order regression, stage transitions |
+| `test_analytics.py` | Dashboard aggregation, package bands, branch averages, repeat recruiters, trends, funnel, prediction, viewer 403 |
+| `test_bulk_import.py` | Header aliases, in-file duplicate skipping, unreadable dates, missing name column, empty file, audit entry |
+| `test_reports.py` | PDF output, `status` filter regression (shadowed `fastapi.status`), company/branch reports, auth |**
+
+## Phase 21 — Portal ↔ register integration
+
+### The core rule
+
+There are two halves of the system and they use two different tables:
+
+- `students` — the official register roster, written only by officers (via email
+  approval and bulk import).
+- `student_users` — portal accounts, created by students themselves.
+
+A portal account is **not** a register record. It is linked to one by
+registration number at read time (`find_register_student` in
+`app/api/routes/student_portal.py`, normalising case/punctuation). No schema
+migration is required, and a student who registers with a roll number that the
+office has never seen simply has no linkage yet — which is reported honestly in
+the UI instead of silently matching the wrong person.
+
+### Submission → approval flow
+
+```
+POST /api/student/submissions
+      │  requires user_type == "student"  and  student.is_verified
+      ▼
+placement_records row with approval_status="pending", email_id=None,
+extraction_result_id=None            ← invisible to register, Excel, analytics
+      │
+      ▼
+GET /api/verification/submissions (officer)
+      │
+      ├── POST /api/verification/submissions/{id}/approve
+      │       approval_status="approved", approved_by/approved_at set,
+      │       AuditLog(action="approve", source="student_portal")
+      │
+      └── POST /api/verification/submissions/{id}/reject
+              approval_status="rejected", AuditLog(action="reject", reason)
+```
+
+Approval re-uses the same `PlacementRecord` table as email extraction, so every
+existing consumer (register table, Excel export, stats, analytics, PDF reports)
+picks student-submitted placements up with no extra work — and every one of them
+filters on `approval_status == "approved"`.
+
+Duplicates are rejected twice over: an explicit pre-check on
+(student, company, normalised role), and the table's
+`uq_placement_records_student_company_role` constraint as a backstop.
+
+### Token separation (security fix)
+
+Before Phase 21 both halves issued JWTs containing only `user_id`. Because
+`users.id` and `student_users.id` are independent sequences, a student token
+with `user_id = 1` authenticated as staff user 1 — full impersonation. Tokens now
+carry `user_type`:
+
+| Token | `user_type` | Accepted by |
+|-------|-------------|-------------|
+| Staff login | `"staff"` | `get_current_user` (all staff routes) |
+| Student login | `"student"` | `get_current_student_user` (portal + drive student routes) |
+
+`get_current_user` rejects `user_type == "student"` and
+`get_current_student_user` requires it, so the two token worlds cannot cross.
+On the client, students use a separate token key
+(`placementsync_student_token`) and a separate axios instance (`studentApi`).
+
+### Offer letters
+
+Students upload PDF/PNG/JPEG (≤10 MB, sniffed by content type, stored under a
+UUID filename) and receive a `verification_code`. The public endpoint
+`GET /api/student/verify/{code}` lets a recruiter or parent confirm the document
+without an account. Officers verify or reject from the same queue; the code is
+stable across the decision and the response states plainly whether the office
+has actually verified it.
+
+### Placement drives
+
+`placement_drives` hold eligibility rules as free text (`min_cgpa`,
+comma-separated `eligible_branches` / `eligible_academic_years`), so an officer
+can type "CSE, ISE, ECE" without a taxonomy. `_check_eligibility` compares
+parsed CGPA and normalised branch/year strings and returns a human-readable
+reason, which is surfaced verbatim to the student. Application stages are a
+fixed list (`applied → shortlisted → interviewed → selected | rejected`) so the
+analytics funnel stays meaningful.
+
+> Route-ordering note: `/api/drives/my/applications` and `/api/drives/open` are
+> declared **before** `/api/drives/{drive_id}`, otherwise FastAPI would match
+> them as a drive ID and 422.
+
+### Analytics
+
+`app/services/analytics_service.py` aggregates in Python over approved records
+rather than in SQL. `date_trunc` (PostgreSQL) and `strftime` (SQLite) are not
+interchangeable, and `func.cast(..., type_=float)` silently misbehaves on
+string columns, so bucketing by month/year in Python is the portable choice and
+the register is small enough that it costs nothing. Package values are parsed
+with `parse_package`, which ignores "Not disclosed" instead of counting it as
+zero.
+
+### Bulk import hardening
+
+`app/services/bulk_import_service.py`:
+
+- header aliases (`Reg. No`, `reg_no`, `roll_number`, `USN` → `registration_number`);
+- in-file duplicate detection via a `seen` set, plus a DB lookup — sessions run
+  with `autoflush=False`, so a row added earlier in the same file is *not*
+  visible to a query, and `db.rollback()` inside the loop would discard the
+  whole import;
+- unparseable dates are reported as warnings and the row is imported without one
+  rather than dropped;
+- a row without a student name is reported by row number;
+- imported rows are `approved` (an officer uploading a file is the approval) and
+  the route writes `AuditLog(action="bulk_import")`.
+
+### Frontend additions
+
+| Page | Route | Notes |
+|------|-------|-------|
+| Verification | `/verification` | Three tabs: submissions, offer letters, student accounts |
+| Drives | `/drives` | Create drive, expand applications, change stage inline |
+| Analytics | `/analytics` | Trend line, package pie, branch bars, year bars, repeat recruiters, funnel |
+| Student portal | `/student` | Five tabs; own layout and nav, not the staff `Layout` |
+| Student sign-in | `/student/login` | Register or sign in; staff login links here |
+
+Every staff route is wrapped in `ProtectedRoute`; `/student` is wrapped in
+`StudentRoute`. The production bundle is split into `react`, `charts` and app
+chunks (`vite.config.ts` → `manualChunks`).
+
+The notification socket URL is derived at runtime
+(`useNotifications.resolveSocketUrl`) instead of being hardcoded to
+`ws://localhost:8000`: `wss:` when the page is HTTPS, the backend host under
+`vite dev` on port 5173, same-origin otherwise, and `VITE_WS_URL` overrides all.
+Reconnection is retried every 5 s until the component unmounts.
+
+## Limitations (after Phase 21)
 
 - Student matching is by name (+ registration number when present); two
-  different students with identical names are treated as one.
-- Gmail credentials are stored for a single account (no multi-user auth yet).
+  different students with identical names are treated as one. Portal
+  registration numbers must be unique, which limits this on the portal side.
+- Gmail credentials are stored for a single account (no per-officer mailboxes).
 - Legacy `.doc` files (binary Word format) are not supported — only `.docx`.
-- Analytics are computed from approved records only.
+- Analytics are computed from approved records only, in Python, per request. Fine
+  for a college register; a university-scale dataset would need SQL aggregation
+  or a materialised summary.
 - Database backup is SQLite-only (PostgreSQL would require `pg_dump`).
+- The placement-readiness score in `/api/analytics/predict/{id}` is a transparent
+  rule-based heuristic, not a trained model. It returns every factor so an
+  officer can audit it, and it must not be used to auto-reject candidates.
+- Offer-letter uploads are validated by content type and size, not by scanning
+  for malware or verifying the document against the recruiter.
 
 
 

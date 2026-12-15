@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-102%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -24,9 +24,18 @@ A college placement coordinator sends emails announcing student selections at di
 9. **Tracks** every change in an audit log
 10. **Backs up** the database and Excel register on demand
 
+Around that core sits the placement-office workflow:
+
+11. **Student portal** — students sign in with their own account, track applications, apply to drives and submit a placement for verification. Nothing a student submits reaches the register directly.
+12. **Officer verification queue** — one screen for pending student submissions, uploaded offer letters and unverified student accounts.
+13. **Placement drives** — create a drive with CGPA/branch/year eligibility, let students apply, and move candidates through applied → shortlisted → interviewed → selected.
+14. **Advanced analytics** — trends, package bands, branch averages, repeat recruiters, year-over-year comparison and an application funnel.
+15. **Bulk import** — officer-uploaded CSV/Excel becomes approved register rows, with alias-tolerant headers, duplicate skipping and an audit entry.
+
 ## Core principles
 
 - **Human approval is mandatory.** Uncertain extraction results never enter the official register silently.
+- **Student input is a proposal, not a record.** A student submission is stored as `pending`; only an officer approval writes it to the register.
 - **Works without AI APIs.** Extraction is deterministic, rule-based, and auditable. No paid AI required.
 - **Read-only w.r.t. Gmail.** The system only reads emails — it never sends, deletes, or modifies them.
 - **Never hardcode secrets.** OAuth credentials and tokens come from environment variables; tokens are encrypted at rest.
@@ -46,7 +55,8 @@ A college placement coordinator sends emails announcing student selections at di
 | Gmail API | google-api-python-client, google-auth, google-auth-oauthlib |
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
-| Tests | pytest (66 passing) |
+| Outbound email | smtplib (selection / offer notifications) |
+| Tests | pytest (102 passing) |
 
 ## Project structure
 
@@ -54,23 +64,29 @@ A college placement coordinator sends emails announcing student selections at di
 placement-sync/
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/       # auth, backup, emails, excel, extraction, gmail, records, audit
+│   │   ├── api/routes/       # auth, emails, extraction, records, audit, backup, reports,
+│   │   │                     # student_portal, verification, drive, analytics, bulk_import
 │   │   ├── core/             # config, database, logging, security
-│   │   ├── models/           # SQLAlchemy models (7 tables)
+│   │   ├── models/           # SQLAlchemy models
 │   │   ├── schemas/          # Pydantic schemas
-│   │   └── services/         # classification, email, excel, extraction, gmail, attachment
-│   ├── tests/                # 66 tests
+│   │   └── services/         # classification, email, excel, extraction, gmail, attachment,
+│   │                         # analytics, reports, bulk_import, notification
+│   ├── tests/                # 102 tests
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/            # Dashboard, Inbox, Review, Register, Settings, Audit, Backup
+│   │   ├── pages/            # Dashboard, Inbox, Review, Verification, Register, Drives,
+│   │   │                     # Analytics, Reports, Audit, Backup, Settings,
+│   │   │                     # StudentLogin, StudentPortal
 │   │   ├── components/       # Layout, Panel
-│   │   ├── services/         # Axios API client
+│   │   ├── hooks/            # useNotifications (WebSocket)
+│   │   ├── services/         # Axios clients (staff + student)
 │   │   └── types/            # TypeScript types
 │   └── package.json
 ├── sample_emails/            # Fictional .eml files for testing
 ├── docs/
-│   └── architecture.md       # Detailed architecture & design decisions
+│   ├── architecture.md       # Detailed architecture & design decisions
+│   └── deployment.md         # Deployment guide
 ├── .env.example              # Copy to .env and configure
 ├── .gitignore
 └── README.md
@@ -83,10 +99,15 @@ placement-sync/
 | **Dashboard** | Placement statistics, Recharts charts (branch, company, package), filters |
 | **Email Inbox** | Upload `.eml` or fetch from Gmail, view processing status |
 | **Review Queue** | Original email + extracted students, approve/edit/reject |
+| **Verification** | Student submissions, offer letters and student accounts awaiting an officer decision |
 | **Placement Register** | Searchable table of approved records, Excel export |
-| **Settings** | Academic year, Excel path, Gmail connection |
+| **Drives** | Drive creation with eligibility rules and per-drive application pipeline |
+| **Analytics** | Trends, package bands, branch averages, repeat recruiters, funnel, year comparison |
+| **Reports** | PDF register / company / branch reports |
 | **Audit Log** | Change history, summary counts by table/action |
 | **Backup** | Database & Excel backup download, restore instructions |
+| **Settings** | Academic year, Excel path, Gmail connection |
+| **Student portal** | `/student` — overview, submit placement, track applications, apply to drives, upload offer letters |
 
 ## Quick start
 
@@ -133,7 +154,35 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**66 tests passing** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, and error handling.
+**102 tests passing** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing and PDF reports.
+
+## Roles and the two sign-in pages
+
+| Role | Where to sign in | Can do |
+|------|------------------|--------|
+| `admin` | `/login` | Everything, including user management |
+| `placement_officer` | `/login` | Review, verification, drives, bulk import, analytics, reports |
+| `viewer` | `/login` | Read-only register and reports |
+| Student | `/student/login` | Track applications, apply to drives, submit placements, upload offer letters |
+
+Students use a separate token (`placementsync_student_token`) and a separate API client, so a student session can never be used to call staff endpoints — and a staff token can never be used to act as a student.
+
+### The student → register path
+
+```
+Student submits a placement
+        │
+        ▼
+placement_records.approval_status = "pending"   ← not in the register, not in Excel
+        │
+        ▼
+Officer opens Verification → Student submissions
+        │
+        ├── Approve → approval_status = "approved" → register, Excel export, analytics
+        └── Reject  → approval_status = "rejected" → student sees the rejection
+```
+
+Bulk CSV/Excel import is the exception: an officer uploading a file *is* the human approval step, so those rows are stored as `approved` and audit logged with `action="bulk_import"`.
 
 ## Gmail OAuth setup (Phase 2+)
 
@@ -168,6 +217,29 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `GET` | `/api/audit` | Audit log entries |
 | `POST` | `/api/backup/database` | Download DB backup |
 | `POST` | `/api/backup/excel` | Download Excel backup |
+| `GET` | `/api/reports/placement` | PDF placement register (filterable) |
+| `GET` | `/api/reports/company/{name}` | PDF company report |
+| `GET` | `/api/reports/branch/{name}` | PDF branch report |
+| `POST` | `/api/auth/student/register` | Create a student portal account |
+| `POST` | `/api/auth/student/login` | Student sign-in (returns a student-typed JWT) |
+| `GET` | `/api/student/dashboard` | Personal placement statistics |
+| `POST` | `/api/student/submissions` | Submit a placement for verification |
+| `GET` | `/api/student/official-records` | Own approved register records |
+| `POST` | `/api/student/offer-letters` | Upload an offer letter |
+| `GET` | `/api/student/verify/{code}` | Public offer letter verification |
+| `GET` | `/api/verification/summary` | Pending-work counters |
+| `POST` | `/api/verification/submissions/{id}/approve` | Approve a submission into the register |
+| `POST` | `/api/verification/submissions/{id}/reject` | Reject a submission |
+| `POST` | `/api/verification/offer-letters/{id}/verify` | Verify an offer letter |
+| `POST` | `/api/verification/students/{id}/verify` | Verify a student account |
+| `GET` | `/api/drives` | List placement drives |
+| `POST` | `/api/drives` | Create a drive (officer) |
+| `POST` | `/api/drives/{id}/apply` | Apply to a drive (student, eligibility checked) |
+| `PATCH` | `/api/drives/{id}/applications/{appId}` | Advance an application |
+| `GET` | `/api/analytics/dashboard` | Placement analytics |
+| `GET` | `/api/analytics/funnel` | Application funnel |
+| `GET` | `/api/bulk-import/template` | Download a CSV import template |
+| `POST` | `/api/bulk-import/csv` | Import approved records from CSV |
 
 ## Sample emails
 
@@ -189,8 +261,21 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 2 — Gmail OAuth & automatic email processing
 - [x] Phase 3 — PDF/DOCX attachment extraction
 - [x] Phase 4 — Dashboard analytics with Recharts
-- [x] Phase 5 — Audit logs, backup/recovery, error handling, 66 tests
+- [x] Phase 5 — Audit logs, backup/recovery, error handling
 - [x] Phase 6 — Docker, Docker Compose, GitHub Actions CI, PostgreSQL support, deployment guide
+- [x] Phase 7 — JWT auth, role-based access control, security headers
+- [x] Phase 8 — Attachment pipeline, scheduler and bulk operations
+- [x] Phase 9 — OpenAPI docs, WebSocket notifications, PDF reports
+- [x] Phase 10 — Report filters and register exports
+- [x] Phase 11 — Student self-service portal, offer-letter verification
+- [x] Phase 12–15 — Gmail extraction hardening, API docs, templates, dashboard cards, filter bar
+- [x] Phase 16–17 — Bulk import, Gmail API, outbound email, security headers
+- [x] Phase 18–20 — Advanced analytics dashboard
+- [x] Phase 21 — Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening (102 tests)
+
+### Verified-not-stubbed
+
+Before Phase 21 the repository contained several routes that imported cleanly but failed on first call (a shadowed `fastapi.status`, an undefined `StudentUser` import, a bulk-approve path that referenced a variable it never defined, non-portable SQL that only worked on SQLite). All of these are fixed and now covered by tests, and a 44-check probe exercises every route end to end.
 
 ## Deployment
 

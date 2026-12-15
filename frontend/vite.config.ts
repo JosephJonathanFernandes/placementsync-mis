@@ -20,5 +20,15 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
+    rollupOptions: {
+      output: {
+        // Split the charting library and the React runtime out of the main
+        // bundle so a cold load does not have to fetch everything at once.
+        manualChunks: {
+          react: ["react", "react-dom", "react-router-dom"],
+          charts: ["recharts"],
+        },
+      },
+    },
   },
 });

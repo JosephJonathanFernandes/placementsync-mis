@@ -32,6 +32,7 @@ from app.api.routes import (
     scheduler,
     student_portal,
     tracking,
+    verification,
 )
 from app.core.config import settings
 from app.core.database import Base, create_all, get_engine
@@ -132,6 +133,7 @@ app.include_router(tracking.router)
 app.include_router(bulk_import.router)
 app.include_router(email_send.router)
 app.include_router(analytics.router)
+app.include_router(verification.router)
 
 
 @app.exception_handler(SQLAlchemyError)

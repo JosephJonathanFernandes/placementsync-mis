@@ -185,3 +185,137 @@ export interface ReportType {
   name?: string;
   filters?: Record<string, string>;
 }
+
+// ---------------------------------------------------------------------------
+// Student portal (Phase 21)
+// ---------------------------------------------------------------------------
+
+export interface StudentProfile {
+  id: number;
+  name: string;
+  email: string;
+  roll_number: string;
+  branch: string | null;
+  academic_year: string | null;
+  cgpa: string | null;
+  phone: string | null;
+  is_verified: boolean;
+  register_linked: boolean;
+  register_student_name: string | null;
+  official_placement_count: number;
+}
+
+export interface StudentStats {
+  applications_tracked: number;
+  submissions_total: number;
+  submissions_pending: number;
+  official_placements: number;
+  offer_letters_uploaded: number;
+  offer_letters_verified: number;
+}
+
+export interface StudentDashboard {
+  student: {
+    name: string;
+    roll_number: string;
+    branch: string | null;
+    academic_year: string | null;
+    cgpa: string | null;
+  };
+  register_linked: boolean;
+  stats: StudentStats;
+  packages: { highest: number | null; average: number | null };
+}
+
+export interface Submission {
+  id: number;
+  company_name: string;
+  job_role: string | null;
+  package: string | null;
+  selection_date: string | null;
+  status: string;
+  approval_status: "pending" | "approved" | "rejected";
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+}
+
+export interface TrackedApplication {
+  id: number;
+  student_id: number;
+  company_name: string;
+  job_role: string | null;
+  package: string | null;
+  selection_date: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface OfferLetter {
+  id: number;
+  company_name: string;
+  file_name: string;
+  file_type: string;
+  is_verified: boolean;
+  verification_code: string;
+  verification_notes?: string | null;
+  verified_by?: string | null;
+  created_at: string;
+  student_name?: string | null;
+  roll_number?: string | null;
+}
+
+export interface Drive {
+  id: number;
+  company_name: string;
+  company_email: string | null;
+  job_role: string | null;
+  drive_date: string | null;
+  registration_end: string | null;
+  min_cgpa: string | null;
+  eligible_branches: string | null;
+  eligible_academic_years: string | null;
+  package_min: string | null;
+  package_max: string | null;
+  job_location: string | null;
+  job_type: string;
+  status: string;
+  created_at: string;
+}
+
+export interface DriveApplication {
+  id: number;
+  drive_id: number;
+  student_id: number;
+  status: string;
+  applied_at: string | null;
+  student_name?: string | null;
+  roll_number?: string | null;
+  branch?: string | null;
+  cgpa?: string | null;
+}
+
+export interface VerificationSummary {
+  pending_submissions: number;
+  pending_offer_letters: number;
+  unverified_students: number;
+}
+
+export interface AnalyticsDashboard {
+  total_students: number;
+  total_placements: number;
+  unique_students_placed: number;
+  total_companies: number;
+  placement_rate: number;
+  highest_package: number | null;
+  average_package: number | null;
+  portal_accounts: number;
+  pending_submissions: number;
+  branch_statistics: Array<{ branch: string; count: number }>;
+  company_statistics: Array<{ company: string; count: number }>;
+}
+
+export interface AnalyticsSeries {
+  labels: string[];
+  values: number[];
+}

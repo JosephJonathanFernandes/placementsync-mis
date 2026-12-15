@@ -416,7 +416,6 @@ def bulk_approve(
                     approved_by_user_id=current_user.id,
                 )
                 db.add(record)
-                created_records.append(record)
 
             result.review_status = "approved"
             db.add(

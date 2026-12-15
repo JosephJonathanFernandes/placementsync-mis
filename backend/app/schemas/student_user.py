@@ -116,3 +116,28 @@ class VerificationResult(BaseModel):
     student_name: str | None = None
     student_roll_number: str | None = None
     message: str
+
+
+class SubmissionCreate(BaseModel):
+    """A placement a student asks the office to verify."""
+
+    company_name: str = Field(..., min_length=1, max_length=255)
+    job_role: str | None = None
+    package: str | None = None
+    selection_date: datetime | None = None
+    status: str = "Selected"
+
+
+class SubmissionOut(BaseModel):
+    id: int
+    company_name: str
+    job_role: str | None = None
+    package: str | None = None
+    selection_date: datetime | None = None
+    status: str
+    approval_status: str
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

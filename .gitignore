@@ -51,11 +51,16 @@ out/
 .DS_Store
 Thumbs.db
 
+# List artifact cleanup
+.backups/
+*.bak
+
 # PlacementSync specific
 placement_sync.db
 *.db
 *.sqlite
 exports/*.xlsx
+exports/offer_letters/
 logs/*.log
 sample_emails/*.eml
 

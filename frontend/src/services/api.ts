@@ -19,6 +19,16 @@ import type {
   Token,
   SchedulerStatus,
   PollStatus,
+  StudentProfile,
+  StudentDashboard,
+  TrackedApplication,
+  Submission,
+  OfferLetter,
+  Drive,
+  DriveApplication,
+  VerificationSummary,
+  AnalyticsDashboard,
+  AnalyticsSeries,
 } from "@/types";
 
 const api: AxiosInstance = axios.create({
@@ -302,6 +312,251 @@ export const bulkExtractionService = {
       message: string;
       rejected_count: number;
     }>("/extraction/bulk/reject", { result_ids: resultIds }),
+};
+
+// ---------------------------------------------------------------------------
+// Student portal (Phase 21)
+//
+// Students get their own token and their own axios instance so a student
+// session can never be mistaken for a staff session.
+// ---------------------------------------------------------------------------
+
+const STUDENT_TOKEN_KEY = "placementsync_student_token";
+const STUDENT_PROFILE_KEY = "placementsync_student_profile";
+
+export const studentApi: AxiosInstance = axios.create({
+  baseURL: "/api",
+  headers: { "Content-Type": "application/json" },
+});
+
+export function getStudentToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem(STUDENT_TOKEN_KEY);
+}
+
+export function setStudentSession(token: string, profile: unknown): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(STUDENT_TOKEN_KEY, token);
+  localStorage.setItem(STUDENT_PROFILE_KEY, JSON.stringify(profile));
+}
+
+export function removeStudentSession(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(STUDENT_TOKEN_KEY);
+  localStorage.removeItem(STUDENT_PROFILE_KEY);
+}
+
+studentApi.interceptors.request.use((config) => {
+  const token = getStudentToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+studentApi.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      removeStudentSession();
+      if (typeof window !== "undefined" && !window.location.pathname.startsWith("/student/login")) {
+        window.location.href = "/student/login";
+      }
+    }
+    return Promise.reject(error);
+  },
+);
+
+export const studentAuthService = {
+  register: (data: {
+    email: string;
+    password: string;
+    name: string;
+    roll_number: string;
+    branch?: string;
+    academic_year?: string;
+    cgpa?: string;
+    phone?: string;
+  }) => studentApi.post<StudentProfile>("/auth/student/register", data),
+
+  login: (data: { email: string; password: string }) =>
+    studentApi.post<Token>("/auth/student/login", data),
+
+  me: () => studentApi.get<StudentProfile>("/student/profile"),
+};
+
+export const studentService = {
+  profile: () => studentApi.get<StudentProfile>("/student/profile"),
+  dashboard: () => studentApi.get<StudentDashboard>("/student/dashboard"),
+
+  tracked: () => studentApi.get<TrackedApplication[]>("/student/placements"),
+  addTracked: (data: {
+    company_name: string;
+    job_role?: string;
+    package?: string;
+    selection_date?: string;
+    status?: string;
+  }) => studentApi.post<TrackedApplication>("/student/placements", data),
+  updateTracked: (id: number, data: { status?: string }) =>
+    studentApi.put<TrackedApplication>(`/student/placements/${id}`, data),
+  deleteTracked: (id: number) =>
+    studentApi.delete<{ message: string }>(`/student/placements/${id}`),
+
+  submit: (data: {
+    company_name: string;
+    job_role?: string;
+    package?: string;
+    selection_date?: string;
+    status?: string;
+  }) => studentApi.post<Submission>("/student/submissions", data),
+  submissions: () => studentApi.get<Submission[]>("/student/submissions"),
+  officialRecords: () =>
+    studentApi.get<Submission[]>("/student/official-records"),
+
+  offerLetters: () => studentApi.get<OfferLetter[]>("/student/offer-letters"),
+  uploadOfferLetter: (companyName: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return studentApi.post<{
+      message: string;
+      offer_letter_id: number;
+      verification_code: string;
+    }>("/student/offer-letters", form, {
+      params: { company_name: companyName },
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+  verifyOfferLetter: (code: string) =>
+    studentApi.get<{
+      valid: boolean;
+      company_name: string | null;
+      student_name: string | null;
+      student_roll_number: string | null;
+      message: string;
+    }>(`/student/verify/${code}`),
+};
+
+// ---------------------------------------------------------------------------
+// Placement drives
+// ---------------------------------------------------------------------------
+
+export const driveService = {
+  list: () => api.get<Drive[]>("/drives"),
+  open: () => api.get<Drive[]>("/drives/open"),
+  create: (data: Record<string, unknown>) => api.post<Drive>("/drives", data),
+  update: (id: number, data: Record<string, unknown>) =>
+    api.put<Drive>(`/drives/${id}`, data),
+  remove: (id: number) => api.delete<{ message: string }>(`/drives/${id}`),
+
+  studentOpen: () => studentApi.get<Drive[]>("/drives/open"),
+  apply: (driveId: number) =>
+    studentApi.post<DriveApplication>(`/drives/${driveId}/apply`),
+  myApplications: () =>
+    studentApi.get<DriveApplication[]>("/drives/my/applications"),
+
+  applications: (driveId: number) =>
+    api.get<DriveApplication[]>(`/drives/${driveId}/applications`),
+  advance: (driveId: number, applicationId: number, status: string) =>
+    api.patch<DriveApplication>(
+      `/drives/${driveId}/applications/${applicationId}`,
+      { status },
+    ),
+};
+
+// ---------------------------------------------------------------------------
+// Verification queue (officer)
+// ---------------------------------------------------------------------------
+
+export const verificationService = {
+  summary: () => api.get<VerificationSummary>("/verification/summary"),
+
+  submissions: (status = "pending") =>
+    api.get<Array<Submission & { student_name: string | null; roll_number: string | null; branch: string | null }>>(
+      "/verification/submissions",
+      { params: { approval_status: status } },
+    ),
+  approveSubmission: (id: number) =>
+    api.post<{ message: string }>(`/verification/submissions/${id}/approve`),
+  rejectSubmission: (id: number, reason?: string) =>
+    api.post<{ message: string }>(`/verification/submissions/${id}/reject`, null, {
+      params: { reason },
+    }),
+
+  offerLetters: (verified?: boolean) =>
+    api.get<OfferLetter[]>("/verification/offer-letters", {
+      params: verified === undefined ? {} : { verified },
+    }),
+  verifyLetter: (id: number, notes?: string) =>
+    api.post<{ message: string; verification_code: string }>(
+      `/verification/offer-letters/${id}/verify`,
+      null,
+      { params: { notes } },
+    ),
+  rejectLetter: (id: number, notes?: string) =>
+    api.post<{ message: string }>(`/verification/offer-letters/${id}/reject`, null, {
+      params: { notes },
+    }),
+
+  students: (params?: { verified?: boolean; search?: string }) =>
+    api.get<StudentProfile[]>("/verification/students", { params }),
+  verifyStudent: (id: number, isVerified = true) =>
+    api.post<{ message: string; is_verified: boolean }>(
+      `/verification/students/${id}/verify`,
+      null,
+      { params: { is_verified: isVerified } },
+    ),
+};
+
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
+
+export const analyticsService = {
+  dashboard: () => api.get<AnalyticsDashboard>("/analytics/dashboard"),
+  trends: (months = 12) =>
+    api.get<AnalyticsSeries>("/analytics/trends", { params: { months } }),
+  packages: () => api.get<Record<string, number>>("/analytics/packages"),
+  repeat: () =>
+    api.get<Array<{ company: string; placements: number }>>(
+      "/analytics/companies/repeat",
+    ),
+  years: () => api.get<AnalyticsSeries>("/analytics/years"),
+  branches: () =>
+    api.get<
+      Array<{
+        branch: string;
+        average_package: number;
+        highest_package: number;
+        count: number;
+      }>
+    >("/analytics/branches"),
+  funnel: () =>
+    api.get<{
+      stages: Array<{ stage: string; count: number }>;
+      submissions: { pending: number; approved: number; rejected: number };
+    }>("/analytics/funnel"),
+};
+
+// ---------------------------------------------------------------------------
+// Bulk import
+// ---------------------------------------------------------------------------
+
+export const bulkImportService = {
+  template: () =>
+    api.get<Blob>("/bulk-import/template", { responseType: "blob" }),
+  csv: (companyName: string, file: File, status = "Selected") => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post<{
+      imported: number;
+      skipped_duplicates: number;
+      errors: string[];
+      total: number;
+    }>("/bulk-import/csv", form, {
+      params: { company_name: companyName, status },
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
 };
 
 export default api;

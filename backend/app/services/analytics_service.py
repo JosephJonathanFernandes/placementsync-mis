@@ -1,323 +1,289 @@
-"""Advanced Analytics Service (Phase 19).
+"""Advanced analytics service (Phase 21).
 
-Advanced analytics engine for placement data:
-- Placement prediction (which students will get placed)
-- Salary prediction based on branch/CGPA
-- Trend analysis over time
-- Diversity analytics (gender, branch distribution)
-- Placement heatmap by month/quarter
-- Company repeat hiring analysis
-- Academic year comparison
+All aggregation is done with portable SQLAlchemy plus small Python passes over
+the result set. That keeps the exact same code working on SQLite (local) and
+PostgreSQL (production), which ``date_trunc`` / ``strftime`` do not.
+
+The register is the source of truth: analytics read from ``placement_records``
+joined to ``students`` and ``companies``. Portal accounts are reported
+separately and never inflate placement numbers.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from typing import Any, Dict, List
+import re
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from sqlalchemy import func, and_, or_
-
-from app.core.database import get_session_factory
-from app.core.logging import logger
-from app.models.student_user import StudentUser
-from app.models.student_user import StudentPlacementRecord
-from app.models.placement_record import PlacementRecord
 from app.models.company import Company
+from app.models.placement_record import PlacementRecord
+from app.models.student import Student
+from app.models.student_user import StudentPlacementRecord, StudentUser
+
+APPROVED = "approved"
+
+
+def parse_package(value: str | None) -> float | None:
+    """Pull the first number out of a free-text package such as '12 LPA'."""
+    if not value:
+        return None
+    match = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(value))
+    return float(match.group(1)) if match else None
+
+
+def _approved_records(db) -> list[PlacementRecord]:
+    return (
+        db.query(PlacementRecord)
+        .filter(PlacementRecord.approval_status == APPROVED)
+        .all()
+    )
 
 
 class AnalyticsService:
-    """Advanced analytics engine for placement data."""
+    """Analytics engine for placement data."""
 
     @staticmethod
-    def get_dashboard_stats(db) -> dict:
-        """Get comprehensive dashboard statistics."""
-        total_students = db.query(StudentUser).filter(
-            StudentUser.is_active == True  # noqa: E712
-        ).count()
+    def get_dashboard_stats(db) -> dict[str, Any]:
+        records = _approved_records(db)
+        total_students = db.query(Student).count()
 
-        total_placements = db.query(PlacementRecord).filter(
-            PlacementRecord.approval_status == "approved"
-        ).count()
+        placed_student_ids = {record.student_id for record in records}
+        packages = [
+            value
+            for value in (parse_package(record.package) for record in records)
+            if value is not None
+        ]
 
-        unique_students = (
-            db.query(PlacementRecord.student_id)
-            .filter(PlacementRecord.approval_status == "approved")
-            .distinct()
+        branch_counts: Counter[str] = Counter()
+        for record in records:
+            branch = record.student.branch if record.student else None
+            branch_counts[branch or "Unknown"] += 1
+
+        company_counts: Counter[str] = Counter()
+        for record in records:
+            company = record.company.name if record.company else None
+            company_counts[company or "Unknown"] += 1
+
+        portal_accounts = db.query(StudentUser).count()
+        pending_submissions = (
+            db.query(PlacementRecord)
+            .filter(PlacementRecord.approval_status == "pending")
             .count()
         )
-
-        total_companies = (
-            db.query(Company)
-            .join(PlacementRecord, PlacementRecord.company_id == Company.id)
-            .filter(PlacementRecord.approval_status == "approved")
-            .distinct()
-            .count()
-        )
-
-        placement_rate = round(
-            (unique_students / total_students * 100), 2
-        ) if total_students > 0 else 0
-
-        # Branch-wise stats
-        branch_stats = (
-            db.query(StudentUser.branch, func.count(PlacementRecord.id))
-            .join(PlacementRecord, PlacementRecord.student_id == StudentUser.id)
-            .filter(PlacementRecord.approval_status == "approved")
-            .group_by(StudentUser.branch)
-            .all()
-        )
-
-        # Company-wise stats
-        company_stats = (
-            db.query(Company.name, func.count(PlacementRecord.id))
-            .join(PlacementRecord, PlacementRecord.company_id == Company.id)
-            .filter(PlacementRecord.approval_status == "approved")
-            .group_by(Company.name)
-            .order_by(func.count(PlacementRecord.id).desc())
-            .limit(20)
-            .all()
-        )
-
-        # Package stats
-        packages = (
-            db.query(PlacementRecord.package)
-            .filter(
-                PlacementRecord.approval_status == "approved",
-                PlacementRecord.package.isnot(None),
-            )
-            .all()
-        )
-
-        package_values = []
-        for (pkg,) in packages:
-            if pkg:
-                try:
-                    package_values.append(float(pkg))
-                except (ValueError, TypeError):
-                    pass
-
-        highest_package = max(package_values) if package_values else None
-        average_package = round(sum(package_values) / len(package_values), 2) if package_values else None
 
         return {
             "total_students": total_students,
-            "total_placements": total_placements,
-            "unique_students_placed": unique_students,
-            "total_companies": total_companies,
-            "placement_rate": placement_rate,
-            "highest_package": highest_package,
-            "average_package": average_package,
+            "total_placements": len(records),
+            "unique_students_placed": len(placed_student_ids),
+            "total_companies": len(company_counts),
+            "placement_rate": (
+                round(len(placed_student_ids) / total_students * 100, 2)
+                if total_students
+                else 0.0
+            ),
+            "highest_package": max(packages) if packages else None,
+            "average_package": (
+                round(sum(packages) / len(packages), 2) if packages else None
+            ),
+            "portal_accounts": portal_accounts,
+            "pending_submissions": pending_submissions,
             "branch_statistics": [
-                {"branch": b or "Unknown", "count": int(c)}
-                for b, c in branch_stats
+                {"branch": branch, "count": count}
+                for branch, count in branch_counts.most_common()
             ],
             "company_statistics": [
-                {"company": c, "count": int(n)}
-                for c, n in company_stats
+                {"company": company, "count": count}
+                for company, count in company_counts.most_common(20)
             ],
         }
 
     @staticmethod
-    def get_placement_trends(db, months: int = 12) -> dict:
-        """Get placement trends over time."""
-        from sqlalchemy import extract
+    def get_placement_trends(db, months: int = 12) -> dict[str, Any]:
+        """Placements per month for the last ``months`` months."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30 * months)
+        buckets: Counter[str] = Counter()
 
-        end_date = datetime.now(timezone.utc)
-        start_date = end_date - timedelta(days=30 * months)
+        for record in _approved_records(db):
+            when = record.selection_date or record.created_at
+            if when is None:
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            if when < cutoff:
+                continue
+            buckets[when.strftime("%Y-%m")] += 1
 
-        placements = (
-            db.query(
-                func.date_trunc('month', PlacementRecord.selection_date).label('month'),
-                func.count(PlacementRecord.id).label('count')
-            )
-            .filter(
-                PlacementRecord.approval_status == "approved",
-                PlacementRecord.selection_date >= start_date,
-            )
-            .group_by(func.date_trunc('month', PlacementRecord.selection_date))
-            .order_by(func.date_trunc('month', PlacementRecord.selection_date))
-            .all()
-        )
-
-        return {
-            "labels": [p.month.strftime("%Y-%m") for p in placements],
-            "values": [int(p.count) for p in placements],
-        }
+        labels = sorted(buckets)
+        return {"labels": labels, "values": [buckets[label] for label in labels]}
 
     @staticmethod
-    def get_package_distribution(db) -> dict:
-        """Get package distribution histogram."""
-        packages = (
-            db.query(PlacementRecord.package)
-            .filter(
-                PlacementRecord.approval_status == "approved",
-                PlacementRecord.package.isnot(None),
-            )
-            .all()
-        )
+    def get_package_distribution(db) -> dict[str, int]:
+        """Histogram of package bands (numeric values only)."""
+        bands = ["0-6 LPA", "6-10 LPA", "10-15 LPA", "15-20 LPA", "20+ LPA"]
+        histogram = {band: 0 for band in bands}
 
-        ranges = {
-            "0-3 LPA": 0,
-            "3-6 LPA": 0,
-            "6-10 LPA": 0,
-            "10-15 LPA": 0,
-            "15-20 LPA": 0,
-            "20+ LPA": 0,
-        }
+        for record in _approved_records(db):
+            value = parse_package(record.package)
+            if value is None:
+                continue
+            if value < 6:
+                histogram["0-6 LPA"] += 1
+            elif value < 10:
+                histogram["6-10 LPA"] += 1
+            elif value < 15:
+                histogram["10-15 LPA"] += 1
+            elif value < 20:
+                histogram["15-20 LPA"] += 1
+            else:
+                histogram["20+ LPA"] += 1
 
-        for (pkg,) in packages:
-            if pkg:
-                try:
-                    val = float(pkg)
-                    if val < 6:
-                        ranges["0-6 LPA"] += 1
-                    elif val < 10:
-                        ranges["6-10 LPA"] += 1
-                    elif val < 15:
-                        ranges["10-15 LPA"] += 1
-                    elif val < 20:
-                        ranges["15-20 LPA"] += 1
-                    else:
-                        ranges["20+ LPA"] += 1
-                except (ValueError, TypeError):
-                    pass
-
-        return ranges
+        return histogram
 
     @staticmethod
-    def get_company_repeat_hiring(db) -> dict:
-        """Get companies that hire repeatedly."""
-        repeat_companies = (
-            db.query(Company.name, func.count(PlacementRecord.id).label('count'))
-            .join(PlacementRecord, PlacementRecord.company_id == Company.id)
-            .filter(PlacementRecord.approval_status == "approved")
-            .group_by(Company.name)
-            .having(func.count(PlacementRecord.id) > 1)
-            .order_by(func.count(PlacementRecord.id).desc())
-            .limit(20)
-            .all()
+    def get_company_repeat_hiring(db) -> list[dict[str, Any]]:
+        """Companies with more than one approved placement."""
+        counts = Counter(
+            record.company.name
+            for record in _approved_records(db)
+            if record.company is not None
         )
-
         return [
-            {"company": c, "placements": int(count)}
-            for c, count in repeat_companies
+            {"company": company, "placements": count}
+            for company, count in counts.most_common(20)
+            if count > 1
         ]
 
     @staticmethod
-    def get_academic_year_comparison(db) -> dict:
-        """Get placement comparison by academic year."""
-        from sqlalchemy import extract
+    def get_academic_year_comparison(db) -> dict[str, Any]:
+        """Placements per calendar year, derived from the selection date."""
+        buckets: Counter[str] = Counter()
+        for record in _approved_records(db):
+            when = record.selection_date
+            if when is None:
+                continue
+            buckets[str(when.year)] += 1
 
-        yearly_stats = (
-            db.query(
-                func.extract('year', PlacementRecord.selection_date).label('year'),
-                func.count(PlacementRecord.id).label('count')
+        labels = sorted(buckets)
+        return {"labels": labels, "values": [buckets[label] for label in labels]}
+
+    @staticmethod
+    def get_branch_wise_package(db) -> list[dict[str, Any]]:
+        """Average and highest package per branch."""
+        by_branch: dict[str, list[float]] = defaultdict(list)
+        for record in _approved_records(db):
+            value = parse_package(record.package)
+            if value is None:
+                continue
+            branch = record.student.branch if record.student else None
+            by_branch[branch or "Unknown"].append(value)
+
+        rows = []
+        for branch, values in by_branch.items():
+            rows.append(
+                {
+                    "branch": branch,
+                    "average_package": round(sum(values) / len(values), 2),
+                    "highest_package": max(values),
+                    "count": len(values),
+                }
             )
-            .filter(
-                PlacementRecord.approval_status == "approved",
-                PlacementRecord.selection_date.isnot(None),
-            )
-            .group_by(func.extract('year', PlacementRecord.selection_date))
-            .order_by(func.extract('year', PlacementRecord.selection_date))
-            .all()
-        )
+        return sorted(rows, key=lambda row: row["average_package"], reverse=True)
+
+    @staticmethod
+    def get_funnel(db) -> dict[str, Any]:
+        """Application funnel from the student tracker plus register outcomes."""
+        tracker = db.query(StudentPlacementRecord).all()
+        stages = ["applied", "interviewed", "selected", "offered", "joined", "rejected"]
+        tracker_counts = Counter((entry.status or "applied").lower() for entry in tracker)
+
+        submissions = db.query(PlacementRecord).all()
+        submission_counts = Counter(record.approval_status for record in submissions)
 
         return {
-            "labels": [str(int(y.year)) for y in yearly_stats],
-            "values": [int(c.count) for c in yearly_stats],
+            "stages": [
+                {"stage": stage.title(), "count": tracker_counts.get(stage, 0)}
+                for stage in stages
+            ],
+            "submissions": {
+                "pending": submission_counts.get("pending", 0),
+                "approved": submission_counts.get(APPROVED, 0),
+                "rejected": submission_counts.get("rejected", 0),
+            },
         }
 
     @staticmethod
-    def get_branch_wise_package(db) -> dict:
-        """Get average package by branch."""
-        packages = (
-            db.query(
-                StudentUser.branch,
-                func.avg(func.cast(PlacementRecord.package, type_=float)).label('avg_package'),
-                func.max(func.cast(PlacementRecord.package, type_=float)).label('max_package'),
-                func.count(PlacementRecord.id).label('count')
-            )
-            .join(PlacementRecord, PlacementRecord.student_id == StudentUser.id)
-            .filter(
-                PlacementRecord.approval_status == "approved",
-                PlacementRecord.package.isnot(None),
-            )
-            .group_by(StudentUser.branch)
-            .all()
-        )
+    def get_placement_prediction(db, student_id: int) -> dict[str, Any]:
+        """Heuristic placement readiness score for a student portal account.
 
-        return [
-            {
-                "branch": b or "Unknown",
-                "average_package": round(float(a), 2) if a else 0,
-                "highest_package": round(float(m), 2) if m else 0,
-                "count": int(c),
-            }
-            for b, a, m, c in packages
-        ]
-
-    @staticmethod
-    def get_placement_prediction(db, student_id: int) -> dict:
-        """Predict placement probability for a student."""
+        This is a transparent rule-based score, not a model: every factor that
+        contributed is returned so an officer can audit it.
+        """
         student = db.query(StudentUser).filter(StudentUser.id == student_id).first()
         if not student:
             return {"error": "Student not found"}
 
-        # Simple heuristic-based prediction
         score = 0
-        factors = []
+        factors: list[str] = []
 
-        # CGPA factor
+        cgpa: float | None = None
         if student.cgpa:
             try:
                 cgpa = float(student.cgpa)
-                if cgpa >= 8.0:
-                    score += 30
-                    factors.append("High CGPA")
-                elif cgpa >= 7.0:
-                    score += 20
-                    factors.append("Good CGPA")
-                elif cgpa >= 6.0:
-                    score += 10
-                    factors.append("Average CGPA")
-            except (ValueError, TypeError):
-                pass
+            except (TypeError, ValueError):
+                cgpa = None
+        if cgpa is not None:
+            if cgpa >= 8.0:
+                score += 35
+                factors.append("CGPA 8.0 or above (+35)")
+            elif cgpa >= 7.0:
+                score += 25
+                factors.append("CGPA between 7.0 and 8.0 (+25)")
+            elif cgpa >= 6.0:
+                score += 15
+                factors.append("CGPA between 6.0 and 7.0 (+15)")
+            else:
+                factors.append("CGPA below 6.0 (+0)")
 
-        # Previous placements
-        existing_placements = (
+        tracker_entries = (
             db.query(StudentPlacementRecord)
-            .filter(StudentPlacementRecord.student_id == student_id)
+            .filter(StudentPlacementRecord.student_id == student.id)
             .count()
         )
-        if existing_placements > 0:
-            score += 30
-            factors.append("Has previous placement")
-        else:
-            score -= 10
-            factors.append("No previous placement history")
-
-        # Branch factor
-        if student.branch in ["CSE", "IT", "ECE"]:
+        if tracker_entries:
             score += 20
-            factors.append("High-demand branch")
-        elif student.branch in ["ME", "CE", "CE"]:
-            score += 10
-            factors.append("Core branch")
+            factors.append(f"Tracking {tracker_entries} application(s) (+20)")
 
-        prediction = min(100, max(0, score))
+        selected = (
+            db.query(StudentPlacementRecord)
+            .filter(
+                StudentPlacementRecord.student_id == student.id,
+                StudentPlacementRecord.status.in_(["selected", "offered", "joined"]),
+            )
+            .count()
+        )
+        if selected:
+            score += 30
+            factors.append("Already selected by a company (+30)")
 
+        if (student.branch or "").upper() in {"CSE", "IT", "ECE", "AIML", "DS"}:
+            score += 15
+            factors.append("High-demand branch (+15)")
+
+        probability = max(0, min(100, score))
         return {
-            "student_id": student_id,
+            "student_id": student.id,
             "student_name": student.name,
-            "placement_probability": prediction,
+            "placement_probability": probability,
             "factors": factors,
             "recommendation": (
-                "High chance of placement" if prediction >= 70 else
-                "Moderate chance - focus on skill building" if prediction >= 40 else
-                "Low chance - needs significant improvement"
-            )
+                "Strong placement readiness"
+                if probability >= 70
+                else "Moderate readiness, keep applying"
+                if probability >= 40
+                else "Needs support: CGPA and applications"
+            ),
         }
 
 
-# Global analytics service instance
 analytics_service = AnalyticsService()

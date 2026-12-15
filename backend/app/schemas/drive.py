@@ -85,6 +85,10 @@ class DriveApplicationOut(DriveApplicationBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class DriveApplicationUpdate(BaseModel):
+    status: str
+
+
 class DriveStageBase(BaseModel):
     drive_id: int
     stage_name: str

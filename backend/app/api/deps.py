@@ -20,7 +20,7 @@ def get_current_user(
 ) -> User:
     """Get the current authenticated staff user from JWT token."""
     payload = decode_access_token(token)
-    if payload is None:
+    if payload is None or payload.get("user_type") == "student":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",
@@ -48,7 +48,7 @@ def get_current_student_user(
 ) -> StudentUser:
     """Get the current authenticated student from JWT token."""
     payload = decode_access_token(token)
-    if payload is None:
+    if payload is None or payload.get("user_type") != "student":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication credentials",

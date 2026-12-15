@@ -25,6 +25,21 @@ from app.models.user import User  # noqa: E402
 from app.services.auth_service.service import hash_password  # noqa: E402
 
 _TABLES = [
+    "offer_letters",
+    "student_placement_records",
+    "drive_applications",
+    "drive_stages",
+    "placement_drives",
+    "communication_logs",
+    "email_templates",
+    "sms_templates",
+    "whatsapp_templates",
+    "student_eligibility",
+    "alumni_tracking",
+    "higher_studies_tracking",
+    "entrepreneurship_tracking",
+    "government_job_tracking",
+    "student_users",
     "audit_logs",
     "placement_records",
     "extraction_results",
@@ -109,3 +124,38 @@ def client(clean_db):
 def client_no_auth():
     """Return a TestClient without authentication (for testing 401 responses)."""
     return TestClient(app)
+
+
+@pytest.fixture
+def student_client(client):
+    """Return a verified student client plus the officer client used to verify it."""
+    register = client.post(
+        "/api/auth/student/register",
+        json={
+            "email": "asha@college.edu",
+            "password": "studentpass",
+            "name": "Asha Rao",
+            "roll_number": "1RV21CS001",
+            "branch": "CSE",
+            "academic_year": "2024-25",
+            "cgpa": "8.7",
+        },
+    )
+    assert register.status_code == 201, register.text
+
+    login = client.post(
+        "/api/auth/student/login",
+        json={"email": "asha@college.edu", "password": "studentpass"},
+    )
+    assert login.status_code == 200, login.text
+
+    student = TestClient(app)
+    student.headers.update(
+        {"Authorization": f"Bearer {login.json()['access_token']}"}
+    )
+
+    verify = client.post(
+        f"/api/verification/students/{register.json()['id']}/verify"
+    )
+    assert verify.status_code == 200, verify.text
+    return student

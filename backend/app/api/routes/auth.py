@@ -26,7 +26,7 @@ from fastapi.responses import RedirectResponse
 
 from app.api.deps import (
     CurrentUser,
-    get_current_student_user,
+    StudentUserDep,
     get_current_user,
     require_admin,
     require_placement_officer,
@@ -35,6 +35,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging import logger
 from app.models.gmail_credentials import GmailCredential
+from app.models.student_user import StudentUser
 from app.models.user import User
 from app.schemas.student_user import (
     StudentUserCreate,
@@ -136,7 +137,7 @@ def login(user_in: LoginRequest, db: Session = Depends(get_db)) -> Token:
             detail="User account is inactive",
         )
     access_token = create_access_token(
-        data={"user_id": user.id, "username": user.username}
+        data={"user_id": user.id, "username": user.username, "user_type": "staff"}
     )
     logger.info("User logged in: %s", user.username)
     return Token(access_token=access_token)
@@ -432,7 +433,6 @@ def register_student(
         )
 
     user = StudentUser(
-        username=user_in.email,
         email=user_in.email,
         password_hash=hash_password(user_in.password),
         name=user_in.name,
