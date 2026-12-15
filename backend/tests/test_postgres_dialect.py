@@ -19,7 +19,7 @@ were rewritten to be portable after the SQLite-only versions (``strftime``,
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -69,9 +69,13 @@ def test_ci_never_silently_skips_the_postgres_checks():
 
 
 class TestLivePostgres:
-    @pytest.fixture(scope="class", autouse=True)
+    @pytest.fixture(autouse=True)
     def schema(self):
         """Create the real schema on PostgreSQL, then remove it afterwards.
+
+        Function-scoped on purpose: the seeded rows are committed, so a shared
+        schema would leak them into the next test (the second insert of
+        "Acme Corp" violates the unique index).
 
         No skip on connection failure: if ``TEST_DATABASE_URL`` is set, the
         intent is to test against it, so an unreachable server is a failure.
@@ -114,7 +118,7 @@ class TestLivePostgres:
                 package="12 LPA",
                 status="Selected",
                 approval_status="approved",
-                selection_date=datetime.utcnow(),
+                selection_date=datetime.now(timezone.utc),
             )
         )
         db.commit()
@@ -171,7 +175,7 @@ class TestLivePostgres:
                 PlacementDrive(
                     company_name="Dated Inc",
                     status="scheduled",
-                    drive_date=datetime.utcnow() + timedelta(days=7),
+                    drive_date=datetime.now(timezone.utc) + timedelta(days=7),
                 ),
             ]
         )
