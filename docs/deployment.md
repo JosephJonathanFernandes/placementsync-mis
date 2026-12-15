@@ -169,11 +169,59 @@ If using PostgreSQL instead of SQLite:
 
 1. Create a PostgreSQL database and user
 2. Set `DATABASE_URL=postgresql+psycopg2://user:password@host:5432/dbname` in `.env`
-3. Nothing else — tables are created on startup (`create_all`)
+3. Start the app — pending migrations are applied on boot (see below)
 
-There is no Alembic migration history. `create_all` adds missing tables but does
-**not** alter existing ones, so a schema change to an existing column requires a
-manual migration or a fresh database.
+## Schema migrations
+
+The schema is managed by **Alembic**, from `backend/alembic/`. Application startup
+runs `upgrade head` so a deployment never boots against a schema it does not
+understand.
+
+```bash
+cd backend
+
+# apply everything that is pending (this is what startup does)
+alembic upgrade head
+
+# what would run, without running it
+alembic upgrade head --sql
+
+# roll one revision back
+alembic downgrade -1
+
+# after changing a model: generate a revision, then READ IT before applying
+alembic revision --autogenerate -m "add student linkedin url"
+alembic upgrade head
+```
+
+Set `AUTO_MIGRATE=false` when several workers start at once and you would rather
+run `alembic upgrade head` yourself before starting them — concurrent `upgrade`
+runs are the one situation where automatic migration at boot is a bad idea.
+
+### Existing databases (created before migrations existed)
+
+A database created by the old `create_all` path has all the tables but no
+`alembic_version`. On startup PlacementSync compares it against the models:
+
+- **matches** → it is stamped as `head`, rows untouched, no downtime;
+- **does not match** → startup **fails** with the offending columns listed,
+  instead of serving requests that would 500 later on a missing column.
+
+The failure looks like this, and the fix is a reviewed migration:
+
+```
+RuntimeError: The database schema does not match the models:
+  - column placement_records.package is missing
+
+Run `alembic upgrade head` ... If it reports that objects already exist, this
+schema predates migrations: generate the missing revision with
+`alembic revision --autogenerate -m '...'`, review the generated file, then apply it.
+```
+
+`tests/test_migrations.py` enforces the part that rots: it applies every
+migration to an empty database and diffs the result against the models with
+`compare_metadata`. If someone adds a column and forgets the revision, the suite
+fails — which is exactly how this class of bug used to reach production.
 
 ## Environment Variables
 
@@ -183,6 +231,7 @@ manual migration or a fresh database.
 | `APP_ENV` | No | `development` | `development` or `production` |
 | `DEBUG` | No | `true` | Debug mode (must be `false` in production) |
 | `DATABASE_URL` | No | `sqlite:///./placement_sync.db` | Database connection string |
+| `AUTO_MIGRATE` | No | `true` | Apply pending Alembic migrations at startup. Set `false` with multiple workers if you migrate separately. |
 | `EXCEL_FILE_PATH` | No | `./exports/placement_register.xlsx` | Path to Excel register |
 | `ACADEMIC_YEAR` | No | `2024-25` | Current academic year |
 | `GOOGLE_CLIENT_ID` | Gmail only | — | Google OAuth client ID (required in production) |
@@ -212,7 +261,10 @@ Gmail after rotating it.
 
 GitHub Actions runs on every push to `main`:
 
-- **Backend**: installs dependencies and runs the **118** tests — the 113-test SQLite suite plus 5 live PostgreSQL checks against the `postgres:15-alpine` service (`TEST_DATABASE_URL`)
+- **Backend**: installs dependencies, applies every migration to the PostgreSQL
+  service, downgrades back to base, re-applies, asserts the result matches the
+  models, then runs the **125** tests — the 120-test SQLite suite plus 5 live
+  PostgreSQL checks against `postgres:15-alpine` (`TEST_DATABASE_URL`)
 - **Frontend**: installs dependencies, runs `tsc` type-check and a production build
 
 The suite includes `tests/test_startup.py`, which boots the app through its real
@@ -234,6 +286,9 @@ test while `uvicorn app.main:app` refused to boot.
 | OAuth fails | Verify `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and that the redirect URI matches Google Cloud Console exactly |
 | Gmail tokens stopped decrypting | `SECRET_KEY` was rotated. Re-connect the Gmail account. |
 | `docker compose up` shows a healthy frontend but empty data | The backend healthcheck gates nothing; check `docker compose logs backend` for migration/DB errors. |
+| Startup fails with `The database schema does not match the models` | The database is behind the code. Run `alembic upgrade head`; for a pre-migration database, generate and review a revision first (see "Schema migrations"). |
+| `alembic upgrade head` says a table already exists | The database predates migrations. Startup handles this by comparing the schema and stamping only if it matches; from the CLI, verify with `python -c "from app.core.migrations import verify_schema; verify_schema()"` before stamping manually. |
+| Revisions behave differently on SQLite and PostgreSQL | Batch mode is enabled automatically for SQLite (`render_as_batch`), so `ALTER`-style changes are rewritten. Always run migrations against the engine you deploy. |
 
 ## Support
 

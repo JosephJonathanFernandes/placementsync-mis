@@ -58,6 +58,17 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Migrate PostgreSQL up, down and up again
+        env:
+          DATABASE_URL: postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test
+        run: |
+          cd backend
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+          python -c "from app.core.migrations import verify_schema; verify_schema(); print('schema matches models')"
+          alembic check
+
       - name: Run backend tests (SQLite suite + live PostgreSQL checks)
         run: |
           cd backend

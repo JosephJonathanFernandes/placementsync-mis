@@ -15,6 +15,10 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./placement_sync.db"
 
+    # Run pending Alembic migrations when the application starts. Disable when
+    # several workers start at once and migrations are run separately.
+    auto_migrate: bool = True
+
     excel_file_path: str = "./exports/placement_register.xlsx"
 
     academic_year: str = "2024-25"

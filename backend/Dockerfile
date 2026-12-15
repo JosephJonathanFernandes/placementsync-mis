@@ -21,6 +21,11 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 # Copy application code
 COPY app ./app
 
+# Alembic ships with the image: the app runs `upgrade head` on startup, so
+# without these files it cannot start at all.
+COPY alembic ./alembic
+COPY alembic.ini ./
+
 # Create non-root user
 RUN useradd -m -r placementsync && chown -R placementsync:placementsync /app
 USER placementsync

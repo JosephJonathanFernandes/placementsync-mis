@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-118%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-125%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -56,7 +56,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (113 locally, 118 in CI) |
+| Tests | pytest (120 locally, 125 in CI) |
 
 ## Project structure
 
@@ -66,12 +66,14 @@ placement-sync/
 │   ├── app/
 │   │   ├── api/routes/       # auth, emails, extraction, records, audit, backup, reports,
 │   │   │                     # student_portal, verification, drive, analytics, bulk_import
-│   │   ├── core/             # config, database, logging, security
+│   │   ├── core/             # config, database, logging, security, migrations
 │   │   ├── models/           # SQLAlchemy models
 │   │   ├── schemas/          # Pydantic schemas
 │   │   └── services/         # classification, email, excel, extraction, gmail, attachment,
 │   │                         # analytics, reports, bulk_import, notification
-│   ├── tests/                # 113 local tests (118 in CI)
+│   ├── alembic/              # migration environment + versions/
+│   ├── alembic.ini
+│   ├── tests/                # 120 local tests (125 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -138,6 +140,11 @@ copy ..\.env.example .env
 
 The backend creates `placement_sync.db` on first start and exposes the API at `http://127.0.0.1:8000`. Visit `http://127.0.0.1:8000/health` to confirm it's running, and `http://127.0.0.1:8000/docs` for the interactive API.
 
+Startup applies any pending Alembic migrations, so a fresh clone and an
+existing database both come up on the current schema. If the database is behind
+the code, the app refuses to start and names the missing columns — see
+[Schema migrations](docs/deployment.md#schema-migrations).
+
 If `SECRET_KEY` is left at its placeholder in development, the app generates an
 ephemeral key and logs a warning — sessions then do not survive a restart. In
 `APP_ENV=production` startup refuses to run without an explicit key.
@@ -171,9 +178,25 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**118 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports and PostgreSQL compatibility.
+**125 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, migration integrity and PostgreSQL compatibility.
 
-Locally the suite reports `113 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service, so all 118 run there.
+Locally the suite reports `120 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 125 run there.
+
+## Changing the schema
+
+`alembic upgrade head` (also run at startup) is the only way a real database
+changes shape. After editing a model:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "add student linkedin url"
+# read the generated file in alembic/versions/ before applying it
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+`tests/test_migrations.py` diffs a fully migrated database against the models,
+so a model change without a matching revision fails the suite instead of
+surfacing as a 500 in production.
 
 ## Roles and the two sign-in pages
 
@@ -290,7 +313,8 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 12–15 — Gmail extraction hardening, API docs, templates, dashboard cards, filter bar
 - [x] Phase 16–17 — Bulk import, Gmail API, outbound email, security headers
 - [x] Phase 18–20 — Advanced analytics dashboard
-- [x] Phase 21 — Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening (118 tests)
+- [x] Phase 21 - Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening
+- [x] Phase 22 - Alembic migrations, startup schema verification, drift guard in tests (125 tests)
 
 ### Verified-not-stubbed
 

@@ -37,7 +37,7 @@ from app.api.routes import (
     verification,
 )
 from app.core.config import settings, validate_settings
-from app.core.database import Base, create_all, get_engine
+from app.core.database import get_engine
 from app.core.logging import logger
 
 
@@ -49,10 +49,11 @@ async def lifespan(_app: FastAPI):
     email-polling scheduler. Shutdown always stops the scheduler so a reload
     does not leave a stray thread behind.
     """
+    from app.core.migrations import prepare_database
     from app.services.scheduler_service.service import start_scheduler, stop_scheduler
 
     validate_settings()
-    create_all()
+    prepare_database()
     logger.info("PlacementSync started. Database: %s", settings.database_url)
     start_scheduler()
     try:
