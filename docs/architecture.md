@@ -358,6 +358,31 @@ carry `user_type`:
 On the client, students use a separate token key
 (`placementsync_student_token`) and a separate axios instance (`studentApi`).
 
+### Shared endpoints: `AnyUser`
+
+Two endpoints are legitimately read by both halves: `GET /api/drives/open`
+(a student must see what they can apply to) and `GET /api/drives/{id}`. Binding
+them to the staff dependency made the student portal 401 on the one screen it
+needs most. They now depend on `get_current_actor`, which accepts either token
+and returns an explicit `Actor(user_type, user)` NamedTuple — the two ORM models
+are never treated as interchangeable, they are just unwrapped on demand.
+
+### Startup runs under a lifespan, and is tested
+
+`app/main.py` registers an `asynccontextmanager` lifespan that validates
+settings, creates tables, starts the polling scheduler, and stops it on shutdown.
+Two bugs hid here for a while:
+
+- `TestClient(app)` used **without** a context manager does not run startup or
+  shutdown handlers, so a `NameError` in the startup path (`validate_settings`
+  was never imported) passed 102 tests while `uvicorn app.main:app` crashed
+  immediately. `tests/test_startup.py` now enters `with TestClient(app)` so the
+  lifespan is exercised for real.
+- The scheduler used to create a job for **every** active user, including those
+  with no Gmail credential, producing a failing job every interval. It now
+  requires `polling_enabled` and an active `GmailCredential`, and honours each
+  user's `poll_interval_minutes`.
+
 ### Offer letters
 
 Students upload PDF/PNG/JPEG (≤10 MB, sniffed by content type, stored under a

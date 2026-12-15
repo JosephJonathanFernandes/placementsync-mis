@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -34,12 +36,35 @@ from app.api.routes import (
     tracking,
     verification,
 )
-from app.core.config import settings
+from app.core.config import settings, validate_settings
 from app.core.database import Base, create_all, get_engine
 from app.core.logging import logger
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Application startup and shutdown.
+
+    Startup fails fast on bad configuration and then brings up the background
+    email-polling scheduler. Shutdown always stops the scheduler so a reload
+    does not leave a stray thread behind.
+    """
+    from app.services.scheduler_service.service import start_scheduler, stop_scheduler
+
+    validate_settings()
+    create_all()
+    logger.info("PlacementSync started. Database: %s", settings.database_url)
+    start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
+        logger.info("PlacementSync shutting down")
+
+
 app = FastAPI(
     title="PlacementSync",
+    lifespan=lifespan,
     description="""
     # PlacementSync — Intelligent Placement Information Management System
 
@@ -154,26 +179,6 @@ async def general_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": "An unexpected error occurred."},
     )
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    validate_settings()
-    create_all()
-    logger.info("PlacementSync started. Database: %s", settings.database_url)
-    # Start background scheduler for automatic email polling
-    from app.services.scheduler_service.service import start_scheduler
-
-    start_scheduler()
-
-
-@app.on_event("shutdown")
-def on_shutdown() -> None:
-    """Stop the background scheduler on shutdown."""
-    from app.services.scheduler_service.service import stop_scheduler
-
-    stop_scheduler()
-    logger.info("PlacementSync shutting down")
 
 
 @app.get("/health", tags=["health"])

@@ -20,7 +20,6 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # Copy application code
 COPY app ./app
-COPY .env.example .env.example
 
 # Create non-root user
 RUN useradd -m -r placementsync && chown -R placementsync:placementsync /app

@@ -1,5 +1,7 @@
 """Application configuration loaded from environment variables."""
 
+import logging
+import secrets
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings
@@ -44,23 +46,35 @@ class Settings(BaseSettings):
         case_sensitive = False
 
 
-def validate_settings() -> None:
-    """Validate required settings on startup.
+INSECURE_SECRET_KEYS = {"", "change-me-in-production"}
 
-    Raises a clear error if critical configuration is missing, so the app
-    fails fast instead of producing confusing runtime errors later.
+
+def validate_settings() -> None:
+    """Validate configuration on startup and fail fast on anything unsafe.
+
+    In development a missing SECRET_KEY is replaced with a random ephemeral
+    value (tokens then stop working after a restart, which is acceptable
+    locally). In production an explicit key is required — there is no fallback.
     """
     s = get_settings()
     issues: list[str] = []
 
-    if not s.secret_key or s.secret_key == "change-me-in-production":
-        issues.append("SECRET_KEY must be set to a secure value")
-
     if s.app_env == "production":
+        if s.secret_key in INSECURE_SECRET_KEYS:
+            issues.append(
+                "SECRET_KEY must be set to a secure value in production "
+                "(generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\")"
+            )
         if not s.google_client_id or not s.google_client_secret:
             issues.append("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET required in production")
         if s.debug:
             issues.append("DEBUG must be False in production")
+    elif s.secret_key in INSECURE_SECRET_KEYS:
+        s.secret_key = secrets.token_urlsafe(48)
+        logging.getLogger("placementsync").warning(
+            "SECRET_KEY is not set; generated an ephemeral key for this run. "
+            "Set SECRET_KEY in .env so sessions survive a restart."
+        )
 
     if issues:
         raise ValueError("Configuration validation failed:\n" + "\n".join(f"  - {i}" for i in issues))

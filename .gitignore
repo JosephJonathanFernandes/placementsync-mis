@@ -60,9 +60,12 @@ placement_sync.db
 *.db
 *.sqlite
 exports/*.xlsx
-exports/offer_letters/
 logs/*.log
 sample_emails/*.eml
+
+# Runtime output (backend/exports holds offer letters and the register)
+**/exports/
+**/logs/
 
 # Test artifacts
 .test_placement_register.xlsx

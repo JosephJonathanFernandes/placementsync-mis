@@ -9,7 +9,7 @@ PlacementSync can be deployed in three ways:
 ## Option 1: Docker Compose (Recommended)
 
 ### Prerequisites
-- Docker and Docker Compose installed
+- Docker and Docker Compose v2
 
 ### Steps
 
@@ -18,39 +18,85 @@ PlacementSync can be deployed in three ways:
 git clone https://github.com/JosephJonathanFernandes/placementsync-mis.git
 cd placementsync-mis
 
-# Configure environment
+# Configure environment — this file must sit at the REPO ROOT, because that is
+# where docker-compose.yml looks for it.
 cp .env.example .env
-# Edit .env with your values (especially SECRET_KEY and Gmail OAuth credentials)
+
+# Generate a real secret (paste the output into SECRET_KEY in .env)
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 # Start all services
-docker compose up -d
+docker compose up -d --build
 
 # Verify
-curl http://localhost:8000/health
+curl http://localhost/health          # through nginx
+curl http://localhost:8000/health     # directly against the backend
 ```
+
+Open `http://localhost` for the app. The first account you register becomes the
+admin; there is no seeded default password.
 
 ### Services
 | Service | Port | Description |
 |---------|------|-------------|
-| Backend | 8000 | FastAPI API |
+| Frontend | 80 | React app + nginx. Proxies `/api`, `/health`, `/docs` to the backend |
+| Backend | 8000 | FastAPI API (also reachable directly at `:8000`) |
 | Database | 5432 | PostgreSQL 15 |
-| Frontend | 80 | React app (nginx) |
+
+The frontend container is the entry point, not a separate static host. Its
+`frontend/nginx.conf` does two things that matter:
+
+- **`/api/` is proxied to `http://backend:8000`**, including the WebSocket
+  upgrade headers for `/api/notifications/ws`. Without this every `fetch` in the
+  SPA would 404 against nginx's static root, and live notifications would never
+  connect.
+- **Unknown paths fall back to `index.html`**, so a hard refresh on
+  `/student`, `/analytics` or `/verification` loads the SPA instead of an nginx
+  404.
+
+`docker-compose.yml` sets `DATABASE_URL` for the backend service explicitly, so
+the SQLite default in `.env.example` is overridden with the Postgres URL inside
+Compose. Running the backend outside Docker keeps whatever is in `.env`.
 
 ### Stopping
 ```bash
-docker compose down
+docker compose down          # keep data
+docker compose down -v       # also delete the database volume
 ```
 
+### Where the files live
+
+`exports/` (Excel register, offer letters) and `logs/` are **named Docker
+volumes**, not bind mounts. Bind mounts from a Windows or macOS host are owned by
+a different uid than the non-root `placementsync` container user, which made the
+first Excel write fail with `Permission denied`. Named volumes are owned by the
+container user, and you retrieve files with:
+
+```bash
+# Excel register
+docker compose cp backend:/app/exports/placement_register.xlsx .
+
+# A specific offer letter
+docker compose cp backend:/app/exports/offer_letters/<file>.pdf .
+```
+
+In practice the register is easier to pull through the app itself:
+`GET /api/excel/export`, or the **Export to Excel** button on the Register page.
+
 ### Backing up data
-The PostgreSQL data is stored in a Docker volume (`placementsync-db-data`).
-To back it up:
+The PostgreSQL data is stored in the `placementsync-db-data` volume. To back it
+up:
 
 ```bash
 docker run --rm \
   -v placementsync-db-data:/source \
-  -v $(pwd):/backup \
+  -v "$(pwd)":/backup \
   alpine tar czf /backup/db-backup.tar.gz -C /source .
 ```
+
+The app also has its own `POST /api/backup/database` and
+`POST /api/backup/excel` endpoints (SQLite backup only — for PostgreSQL use
+`pg_dump` or the volume archive above).
 
 ## Option 2: Manual Deployment
 
@@ -60,16 +106,41 @@ docker run --rm \
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with production values
+
+# The template lives at the repo root, the file the app reads lives in backend/.
+cp ../.env.example .env
+# Edit .env: set SECRET_KEY, APP_ENV=production, DEBUG=false,
+# plus GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET if Gmail is used.
+
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-For production, use a process manager (systemd, supervisor) or a WSGI/ASGI server:
+On Linux/macOS the same commands work with `python -m venv .venv` and
+`.venv/bin/python`.
+
+`SECRET_KEY` behaviour, because it differs by environment:
+
+| Environment | `SECRET_KEY` set to the placeholder |
+|-------------|--------------------------------------|
+| `APP_ENV=development` | Startup logs a warning and generates an ephemeral key. Works, but every restart invalidates existing sessions. |
+| `APP_ENV=production` | Startup **fails** with `Configuration validation failed: SECRET_KEY must be set to a secure value`. |
+
+Production also requires `DEBUG=false` and non-empty Gmail credentials to be
+configured, so a half-configured deployment fails fast instead of at the first
+email fetch.
+
+For production, use a process manager (systemd, supervisor) and an ASGI server:
+
 ```bash
 pip install gunicorn
 gunicorn -w 4 -k uvicorn.workers.UvicornWorker app.main:app -b 0.0.0.0:8000
 ```
+
+Background Gmail polling runs inside the API process (APScheduler). Only users
+with `polling_enabled` **and** an active stored Gmail credential get a polling
+job, each at their own `poll_interval_minutes`. If you scale to multiple workers,
+run the scheduler in exactly one of them — otherwise every worker polls the same
+mailbox.
 
 ### Frontend
 
@@ -77,8 +148,20 @@ gunicorn -w 4 -k uvicorn.workers.UvicornWorker app.main:app -b 0.0.0.0:8000
 cd frontend
 npm ci
 npm run build
-# Serve dist/ with nginx, Apache, or any static file host
 ```
+
+Serve `dist/` with nginx using `frontend/nginx.conf` as the template. If you use
+a different reverse proxy, reproduce both behaviours from Option 1: proxy `/api`
+(including the WebSocket upgrade) to the backend and rewrite unknown paths to
+`index.html`.
+
+The notification socket URL is resolved at runtime:
+
+| Situation | URL used |
+|-----------|----------|
+| HTTPS page | `wss://<current host>/api/notifications/ws` |
+| `vite dev` on port 5173 | `ws://localhost:8000/...` (override host with `VITE_DEV_API_HOST`) |
+| `VITE_WS_URL` set | that origin wins |
 
 ### Database (PostgreSQL)
 
@@ -86,47 +169,71 @@ If using PostgreSQL instead of SQLite:
 
 1. Create a PostgreSQL database and user
 2. Set `DATABASE_URL=postgresql+psycopg2://user:password@host:5432/dbname` in `.env`
-3. Run migrations: `alembic upgrade head` (optional, tables are auto-created on startup)
+3. Nothing else — tables are created on startup (`create_all`)
+
+There is no Alembic migration history. `create_all` adds missing tables but does
+**not** alter existing ones, so a schema change to an existing column requires a
+manual migration or a fresh database.
 
 ## Environment Variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `SECRET_KEY` | Yes | `change-me-in-production` | App secret key (change in production!) |
+| `SECRET_KEY` | In production | `change-me-in-production` | App secret key (JWT signing + token encryption). Dev: auto-generated ephemeral key. |
 | `APP_ENV` | No | `development` | `development` or `production` |
-| `DEBUG` | No | `true` | Debug mode |
+| `DEBUG` | No | `true` | Debug mode (must be `false` in production) |
 | `DATABASE_URL` | No | `sqlite:///./placement_sync.db` | Database connection string |
 | `EXCEL_FILE_PATH` | No | `./exports/placement_register.xlsx` | Path to Excel register |
 | `ACADEMIC_YEAR` | No | `2024-25` | Current academic year |
-| `GOOGLE_CLIENT_ID` | No (Gmail only) | — | Google OAuth client ID |
-| `GOOGLE_CLIENT_SECRET` | No (Gmail only) | — | Google OAuth client secret |
+| `GOOGLE_CLIENT_ID` | Gmail only | — | Google OAuth client ID (required in production) |
+| `GOOGLE_CLIENT_SECRET` | Gmail only | — | Google OAuth client secret (required in production) |
 | `GOOGLE_REDIRECT_URI` | No | `http://localhost:8000/api/auth/gmail/callback` | OAuth redirect URI |
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend URL for OAuth redirects |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_USE_TLS` | No | empty / `587` / — / — / `true` | Outbound selection/offer notifications |
 | `LOG_LEVEL` | No | `INFO` | Logging level |
+| `LOG_FILE` | No | `./logs/placement_sync.log` | Log file path |
+
+Changing `SECRET_KEY` invalidates every issued JWT **and** makes previously
+stored Gmail tokens undecryptable (the Fernet key is derived from it). Re-connect
+Gmail after rotating it.
 
 ## Security Checklist
 
-- [ ] Change `SECRET_KEY` from the default value
+- [ ] Set `SECRET_KEY` to a generated value (not the placeholder)
 - [ ] Set `APP_ENV=production` and `DEBUG=false`
-- [ ] Use HTTPS in production (configure reverse proxy)
+- [ ] Use HTTPS in production (TLS at the reverse proxy; the socket then uses `wss`)
 - [ ] Restrict CORS origins in `app/main.py`
-- [ ] Set strong PostgreSQL password in Docker Compose
-- [ ] Never commit `.env` — it's gitignored
+- [ ] Change the PostgreSQL password in `docker-compose.yml` (the defaults are `placementsync`)
+- [ ] Keep `5432` and `8000` off the public internet; expose only `80`/`443`
+- [ ] Verify each student account in **Verification → Student accounts** before they submit
+- [ ] Never commit `.env` — it is gitignored
 
 ## CI/CD
 
 GitHub Actions runs on every push to `main`:
-- **Backend**: installs dependencies, runs 66 tests against PostgreSQL
-- **Frontend**: installs dependencies, runs type-check and production build
+
+- **Backend**: installs dependencies, runs the **110** tests
+- **Frontend**: installs dependencies, runs `tsc` type-check and a production build
+
+The suite includes `tests/test_startup.py`, which boots the app through its real
+lifespan. That matters because `TestClient(app)` used without a context manager
+skips startup handlers — a missing import in the startup path once passed every
+test while `uvicorn app.main:app` refused to boot.
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| Backend won't start | Check `.env` has `SECRET_KEY` set; check `DATABASE_URL` |
-| Database connection failed | Ensure PostgreSQL is running; check credentials |
-| Frontend can't reach API | Verify `vite.config.ts` proxy points to correct backend URL |
-| OAuth fails | Verify `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and redirect URI match Google Cloud Console |
+| Backend exits with `Configuration validation failed` | In production, `SECRET_KEY` (and Gmail credentials) must be set explicitly. Generate a key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. |
+| Sessions stop working after a restart | `SECRET_KEY` is the placeholder, so a new ephemeral key was generated. Set it in `.env`. |
+| Database connection failed | Ensure PostgreSQL is running; check `DATABASE_URL` credentials |
+| `Permission denied` writing the Excel register in Docker | The container runs as non-root. Use the named volumes in `docker-compose.yml` rather than bind-mounting `./exports`. |
+| Refreshing `/student` or `/analytics` returns 404 | The proxy has no SPA fallback. Use `frontend/nginx.conf` (`try_files $uri $uri/ /index.html`). |
+| Frontend loads but every request 404s | `/api` is not proxied to the backend. Compose handles this via nginx; for a manual deploy add the proxy block. |
+| Notifications never connect | The socket URL is derived from the page origin. Behind a proxy, forward `Upgrade`/`Connection` headers, or set `VITE_WS_URL`. |
+| OAuth fails | Verify `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and that the redirect URI matches Google Cloud Console exactly |
+| Gmail tokens stopped decrypting | `SECRET_KEY` was rotated. Re-connect the Gmail account. |
+| `docker compose up` shows a healthy frontend but empty data | The backend healthcheck gates nothing; check `docker compose logs backend` for migration/DB errors. |
 
 ## Support
 

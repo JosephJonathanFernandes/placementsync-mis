@@ -27,7 +27,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUser, PlacementOfficerUser, StudentUserDep
+from app.api.deps import AnyUser, CurrentUser, PlacementOfficerUser, StudentUserDep
 from app.core.database import get_db
 from app.core.logging import logger
 from app.models.drive import DriveApplication, DriveStage, PlacementDrive
@@ -145,9 +145,10 @@ def list_drives(
     summary="List drives currently accepting applications",
 )
 def list_open_drives(
-    current_user: CurrentUser,
+    current_user: AnyUser,
     db: Session = Depends(get_db),
 ) -> list[PlacementDriveOut]:
+    """Shared by staff and students: students need this to see what to apply to."""
     return (
         db.query(PlacementDrive)
         .filter(PlacementDrive.status.in_(["scheduled", "ongoing"]))
@@ -179,7 +180,7 @@ def list_my_applications(
     summary="Get a placement drive by ID",
 )
 def get_drive(
-    current_user: CurrentUser,
+    current_user: AnyUser,
     drive_id: int,
     db: Session = Depends(get_db),
 ) -> PlacementDriveOut:

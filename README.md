@@ -129,12 +129,18 @@ cd placementsync-mis
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-copy .env.example .env
-# Edit .env and set GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET if using Gmail
+copy ..\.env.example .env
+# Set SECRET_KEY in .env (generate one with):
+#   .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
+# Add GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET there too if you use Gmail.
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The backend creates `placement_sync.db` on first start and exposes the API at `http://127.0.0.1:8000`. Visit `http://127.0.0.1:8000/health` to confirm it's running.
+The backend creates `placement_sync.db` on first start and exposes the API at `http://127.0.0.1:8000`. Visit `http://127.0.0.1:8000/health` to confirm it's running, and `http://127.0.0.1:8000/docs` for the interactive API.
+
+If `SECRET_KEY` is left at its placeholder in development, the app generates an
+ephemeral key and logs a warning — sessions then do not survive a restart. In
+`APP_ENV=production` startup refuses to run without an explicit key.
 
 ### 3. Frontend
 
@@ -145,7 +151,18 @@ npm run dev          # http://localhost:5173 (proxies /api to backend)
 npm run build        # production build
 ```
 
-The dev server proxies `/api` to `http://127.0.0.1:8000`.
+The dev server proxies `/api` to `http://127.0.0.1:8000`, and the notification
+WebSocket URL is derived at runtime (override with `VITE_WS_URL` if the backend
+lives on another host).
+
+### 4. First sign-in
+
+1. Open `http://localhost:5173/login` and **register the first account** — the
+   first registered user becomes the admin (the API allows bootstrap registration
+   only while no user exists).
+2. Students register themselves at `/student/login`.
+3. Until an officer verifies a student's roll number in **Verification → Student
+   accounts**, that student can browse drives but cannot submit a placement.
 
 ## Running the tests
 
@@ -275,7 +292,28 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 
 ### Verified-not-stubbed
 
-Before Phase 21 the repository contained several routes that imported cleanly but failed on first call (a shadowed `fastapi.status`, an undefined `StudentUser` import, a bulk-approve path that referenced a variable it never defined, non-portable SQL that only worked on SQLite). All of these are fixed and now covered by tests, and a 44-check probe exercises every route end to end.
+Before Phase 21 the repository contained several routes that imported cleanly but
+failed on first call (a shadowed `fastapi.status`, an undefined `StudentUser`
+import, a bulk-approve path that referenced a variable it never defined,
+non-portable SQL that only worked on SQLite). All of these are fixed and covered
+by tests.
+
+The same review found two problems that unit tests structurally could not catch,
+because they only appear when the app is a real server:
+
+- **`uvicorn app.main:app` crashed on startup** — `validate_settings` was called
+  but never imported. `TestClient(app)` without a context manager skips startup
+  handlers, so 102 tests passed while the documented run command was broken.
+  `tests/test_startup.py` now boots through the real lifespan.
+- **The production frontend container served a broken app** — its nginx had no
+  `/api` proxy (every request 404'd) and no SPA fallback (refreshing `/student`
+  404'd). `frontend/nginx.conf` fixes both and is copied into the image.
+
+Verification performed against a live `uvicorn` process, not just the test client:
+a 32-step HTTP journey (bootstrap admin → student register → unverified submit
+blocked → officer verifies → submit → duplicate blocked → approve → record in
+register → audit entry → analytics → PDF → drive apply → stage change → bulk
+import dedupe → public offer-letter verification) passes end to end.
 
 ## Deployment
 
@@ -287,9 +325,24 @@ See [`docs/deployment.md`](docs/deployment.md) for complete deployment instructi
 git clone https://github.com/JosephJonathanFernandes/placementsync-mis.git
 cd placementsync-mis
 cp .env.example .env
-# Edit .env with your values
-docker compose up -d
+# Edit .env: at minimum set SECRET_KEY, and APP_ENV=production for a real deployment
+docker compose up -d --build
 ```
+
+Then open `http://localhost`. nginx proxies `/api` (including the notification
+WebSocket) to the backend and falls back to `index.html` for SPA routes, so
+`http://localhost/student` works on a hard refresh as well as in-app.
+
+Backups and the Excel register live in named Docker volumes:
+
+```bash
+docker compose cp backend:/app/exports/placement_register.xlsx .
+# or simply use GET /api/excel/export from the UI
+```
+
+`SECRET_KEY` matters in Docker: with `APP_ENV=production` the container refuses
+to start without an explicit key, and with the placeholder in development every
+restart invalidates existing sessions.
 
 ## License
 

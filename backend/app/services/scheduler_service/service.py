@@ -142,16 +142,32 @@ scheduler = SchedulerService()
 
 
 def start_scheduler() -> None:
-    """Start the global scheduler and schedule all users with enabled polling."""
+    """Start the global scheduler and schedule users that opted into polling.
+
+    Only users with ``polling_enabled`` and an active Gmail credential are
+    scheduled. Scheduling every active user produced a job per officer that
+    failed every interval with "no Gmail credentials" in the logs.
+    """
     scheduler.start()
     from app.core.database import get_session_factory
+    from app.models.gmail_credentials import GmailCredential
 
     db = get_session_factory()()
     try:
-        users = db.query(User).filter(User.is_active == True).all()  # noqa: E712
+        users = (
+            db.query(User)
+            .join(GmailCredential, GmailCredential.user_id == User.id)
+            .filter(
+                User.is_active.is_(True),
+                User.polling_enabled.is_(True),
+                GmailCredential.is_active.is_(True),
+            )
+            .all()
+        )
         for user in users:
-            # Default interval: 15 minutes
-            scheduler.schedule_user(user.id, interval_minutes=15)
+            interval = user.poll_interval_minutes or 15
+            scheduler.schedule_user(user.id, interval_minutes=interval)
+        logger.info("Scheduler started for %d user(s) with polling enabled", len(users))
     finally:
         db.close()
 

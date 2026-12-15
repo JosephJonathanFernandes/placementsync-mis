@@ -106,3 +106,15 @@ def test_drive_stages(client):
 
 def test_missing_drive_returns_404(client):
     assert client.get("/api/drives/9999").status_code == 404
+
+
+def test_student_can_list_open_drives(client, student_client):
+    """Regression: /drives/open used a staff-only dependency, so students saw 401."""
+    _create_drive(client)
+    response = student_client.get("/api/drives/open")
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
+def test_unauthenticated_actor_cannot_list_open_drives(client_no_auth):
+    assert client_no_auth.get("/api/drives/open").status_code == 401

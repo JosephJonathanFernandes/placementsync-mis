@@ -18,8 +18,17 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - ./exports:/app/exports
-      - ./logs:/app/logs
+      # Named volumes: bind mounts from the host are usually owned by another
+      # uid, which the non-root container user cannot write the Excel register
+      # or logs into. Retrieve files with `docker compose cp` or the export API.
+      - exports:/app/exports
+      - logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
     networks:
       - placementsync-net
 
@@ -58,6 +67,8 @@ services:
 
 volumes:
   placementsync-db-data:
+  exports:
+  logs:
 
 networks:
   placementsync-net:
