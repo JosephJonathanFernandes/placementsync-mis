@@ -283,7 +283,7 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 125 tests** — 120 locally, plus 5 live PostgreSQL checks that skip
+**Total: 153 tests** — 148 locally, plus 5 live PostgreSQL checks that skip
 without a server and run in CI
 
 Phase 21 test files:
@@ -297,7 +297,10 @@ Phase 21 test files:
 | `test_reports.py` | PDF output, `status` filter regression (shadowed `fastapi.status`), company/branch reports, auth |
 | `test_startup.py` | Real lifespan boot, scheduler user selection, dev/prod `SECRET_KEY` behaviour |
 | `test_postgres_dialect.py` | DDL compiles for PostgreSQL; analytics, funnel and drive ordering run against a real Postgres when `TEST_DATABASE_URL` is set |
-| `test_migrations.py` | Migration round-trip (up/down/up), offline SQL, drift guard against the models, legacy-database stamping, missing-column diagnosis |
+| `test_migrations.py` | Migration round-trip (up/down/up), offline SQL, drift guard against the models, legacy-database stamping, missing-column diagnosis, Phase 23 audit backfill |
+| `test_roster.py` | Template download, dry-run rollback, CSV/XLSX import, upsert + blank-cell preservation, validation errors, search/filters/pagination, role checks, detail + placement history, officer edits with audit |
+| `test_institution_report.py` | Cohort metrics (all years and year-filtered), branch/recruiter tables, package bands, other outcomes, public aggregate whitelist, empty-database safety, PDF export, officer-only analytics |
+| `test_audit_chain.py` | Genesis link, sequential chaining, multi-entry commit chaining, tamper/delete/raw-insert detection, auth requirement |
 
 ## Phase 21 — Portal ↔ register integration
 
@@ -496,7 +499,119 @@ it applies every revision to an empty database and runs Alembic's
 `compare_metadata` against `Base.metadata`. A model change without a revision
 fails the suite rather than the deployment.
 
-## Limitations (after Phase 22)
+## Phase 23 — Roster, institution report, audit hash chain
+
+### Student roster (`app/services/roster_service.py`, `app/api/routes/students.py`)
+
+The `students` table gained `email`, `phone`, `cgpa`, `backlogs`,
+`academic_year` and `is_active` (server default true, written as `sa.true()` so
+the same DDL works on SQLite and PostgreSQL — autogenerate had emitted a
+SQLite-only `text("1")` default).
+
+Roster import rules:
+
+- **Upsert key is `registration_number`.** A row whose registration number
+  already exists updates that student (so a student created by email approval or
+  bulk import is enriched rather than duplicated).
+- **Blank cells never erase data.** Only non-empty parsed values are written, and
+  an unparseable value (bad email, CGPA outside 0–10, negative backlogs) is
+  ignored with a row error while the rest of the row still imports.
+- **`dry_run=true` previews and rolls back.** The route reads the same file
+  through the same code path, returns counts plus an up-to-50-row preview
+  (`action`, `changed_fields`), and calls `db.rollback()` without writing an
+  audit entry. A commit writes one `AuditLog(action="roster_import")` summary.
+- Column headers are matched through `ROSTER_COLUMN_ALIASES` after
+  lowercasing and replacing punctuation with underscores, so `Reg. No`,
+  `Roll Number`, `USN`, `Dept`, `Batch` and `Mobile` all work.
+- Reading uses `openpyxl` for `.xlsx`/`.xlsm` and stdlib `csv` for CSV; a
+  legacy `.xls` is rejected with a clear message; uploads are capped at 5 MB.
+
+`GET /api/students` supports search (name/reg/email/phone/branch), branch,
+academic year, active flag and offset pagination, and returns
+`placement_count` (approved offers) per row. `GET /api/students/{id}` returns
+master data, full placement history and whether a portal account matches the
+student's registration number or email. `PUT /api/students/{id}` is
+officer-only, clears nullable fields when sent an empty string, validates
+email/CGPA/backlogs, and writes an `AuditLog(action="update")` with old/new
+values.
+
+### Institution report (`analytics_service.get_institution_report`)
+
+Definitions, stated so a NAAC/NIRF submission is defensible:
+
+- **Cohort** = rows in `students`, optionally filtered by `academic_year`.
+  Students added by email/bulk import without an academic year are included in
+  "All years" and excluded from a year-filtered report.
+- **Offers** = approved `placement_records` belonging to cohort students. Pending
+  and rejected submissions never count.
+- **Placement rate** = distinct placed cohort students ÷ *all* cohort students
+  (inactive/alumni included), ×100. `active_students` is reported separately so
+  the denominator cannot be mistaken for the active count.
+- **Package statistics** (highest, average, median) use numeric packages only;
+  "Not disclosed" is excluded via `parse_package`.
+- **Branches** come from the roster too, so a branch with zero placements still
+  appears with a 0% row, and "Unknown" collects students with no branch.
+- **Other outcomes** (higher studies admitted, government jobs selected, active
+  startups) are counted from the tracking tables, filtered by the student's
+  `academic_year` when a year is selected.
+
+`GET /api/analytics/institution` is officer-only. `GET /api/reports/institution`
+produces the PDF from the same service (viewers may download it).
+`GET /api/public/placement-stats` is the only unauthenticated data endpoint: it
+rebuilds the report and returns an explicitly whitelisted subset of aggregate
+fields (`get_public_placement_stats`), so a future field added to the internal
+report does not automatically become public. Tests assert no student name,
+registration number, email or phone appears in the serialized response.
+
+### Tamper-evident audit chain (`app/models/audit_log.py`, `app/services/audit_chain.py`)
+
+Each `audit_logs` row has `prev_hash` and `entry_hash` (64-char hex):
+
+```
+genesis_hash = "0" * 64
+entry_hash   = sha256(prev_hash + "|" + canonical_json({
+    table_name, record_id, action, old_values, new_values, changed_by,
+}))
+```
+
+`old_values`/`new_values` are normalized to `"{}"` when null and serialized
+with `sort_keys=True, separators=(",", ":"), ensure_ascii=True`, so the hash
+does not depend on Python's default separators or dict order.
+
+Why a `Session` `before_flush` listener rather than per-route hashing: many
+routes add an `AuditLog` and commit directly, and some add several entries in
+one transaction. The listener queries the current tail hash (`with_for_update()`
+on dialects that support it), chains every new `AuditLog` in `session.new` in
+order, and stamps both fields before the INSERT. Bulk `Query.update()` calls and
+raw SQL bypass ORM events — which is the point: they are exactly the tampering
+the chain is meant to catch.
+
+`verify_audit_chain()` walks rows by `id`, checks:
+1. both hash fields are present (else "written outside the application or
+   predates the backfill"),
+2. `prev_hash` equals the previous `entry_hash` (else a row was deleted,
+   reordered or inserted mid-log),
+3. recomputing `entry_hash` from the current row content matches (else the row
+   was modified after it was written).
+
+It returns the first failing entry id, the reason, counts checked, and the
+current head hash. Known limits: truncating the newest rows cannot be detected
+without an external anchor (the UI offers a copy button for the head hash so it
+can be recorded elsewhere), and an attacker who can rewrite the entire table can
+recompute the whole chain. The migration `9d2b66ed5521` backfills hashes for
+pre-existing rows using an inlined copy of the hash logic; imports in migrations
+would break when the model module changes.
+
+### Frontend additions (Phase 23)
+
+| Page | Route | Notes |
+|------|-------|-------|
+| Students | `/students` | Filters, paginated roster table, import panel with dry-run preview, detail drawer with edit form and placement history |
+| Institution Report | `/institution` | Year filter, KPI cards, package band and branch-rate charts, branch/recruiter tables, outcomes, PDF download, link to `/stats` |
+| Public stats | `/stats` | Unauthenticated standalone layout; uses its own axios client with no auth interceptor or 401 redirect, so a stale staff token cannot bounce a visitor to login |
+| Audit Log | `/audit` | Chain integrity panel (auto-runs on open, re-run button, head hash copy) and entry hash column |
+
+## Limitations (after Phase 23)
 
 - Student matching is by name (+ registration number when present); two
   different students with identical names are treated as one. Portal
@@ -517,6 +632,26 @@ fails the suite rather than the deployment.
   there is no advisory lock.
 - `verify_schema()` checks for missing tables and columns only. Index, constraint
   and type drift are reported by `alembic check` in CI, not at runtime.
+- Roster `dry_run` rolls back the request's session; it is a preview, not a
+  concurrency lock. A commit computes what it writes at commit time, so a
+  concurrent edit between preview and commit is overwritten by the file's
+  non-blank values. The import also does not reject a student who appears twice
+  under different spellings of the same registration number (case differences
+  are treated as distinct keys).
+- The institution report counts students by the `students.academic_year` field
+  only; a roster without that column populated reports everyone under
+  "All years". Branch-wise rates compare cohorts with very different sizes,
+  so the report shows raw counts alongside every percentage.
+- Audit chain truncation of the newest entries is undetectable without an
+  external copy of the head hash, and an attacker with full write access to the
+  database can recompute the entire chain. The chain detects partial tampering
+  by someone who can run SQL but does not re-hash the log; it is not a
+  substitute for off-site backups or database access controls.
+- The public stats endpoint is unauthenticated by design; it exposes aggregate
+  counts, rates, branch names and recruiter (company) names only. Whether a
+  college wants recruiter names public is a policy decision for the operator.
+- Roster import is synchronous and capped at 5 MB; very large files are not
+  queued in the background.
 
 
 

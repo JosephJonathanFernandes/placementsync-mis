@@ -198,6 +198,25 @@ Set `AUTO_MIGRATE=false` when several workers start at once and you would rather
 run `alembic upgrade head` yourself before starting them — concurrent `upgrade`
 runs are the one situation where automatic migration at boot is a bad idea.
 
+Current revisions:
+
+| Revision | Change |
+|----------|--------|
+| `633bd8952f2e` | Initial schema (all tables) |
+| `9d2b66ed5521` | Phase 23: roster master fields on `students`; `prev_hash`/`entry_hash` on `audit_logs` with a backfill for existing audit rows |
+
+Notes on the Phase 23 revision:
+
+- `alembic upgrade head --sql` (offline mode) cannot reflect a live SQLite table
+  or read existing rows, so the revision emits plain `ALTER` statements and
+  skips the hash backfill in that mode. Run the upgrade online to backfill; a
+  database upgraded online verifies cleanly at `GET /api/audit/verify`.
+- If the backfill is ever skipped on an existing database, the pre-existing
+  rows have `NULL` hashes and `/api/audit/verify` reports the first such row as
+  invalid with an explanation rather than silently passing.
+- The `is_active` column uses `sa.true()` (renders `1` on SQLite and `true` on
+  PostgreSQL); do not hand-edit it back to `text("1")`.
+
 ### Existing databases (created before migrations existed)
 
 A database created by the old `create_all` path has all the tables but no
@@ -255,6 +274,8 @@ Gmail after rotating it.
 - [ ] Change the PostgreSQL password in `docker-compose.yml` (the defaults are `placementsync`)
 - [ ] Keep `5432` and `8000` off the public internet; expose only `80`/`443`
 - [ ] Verify each student account in **Verification → Student accounts** before they submit
+- [ ] Review what `/stats` publishes (`GET /api/public/placement-stats` is unauthenticated and includes recruiter company names)
+- [ ] Copy the audit head hash from **Audit Log** to storage outside the database after each reporting period, so truncation of the newest audit rows is detectable
 - [ ] Never commit `.env` — it is gitignored
 
 ## CI/CD
@@ -263,7 +284,7 @@ GitHub Actions runs on every push to `main`:
 
 - **Backend**: installs dependencies, applies every migration to the PostgreSQL
   service, downgrades back to base, re-applies, asserts the result matches the
-  models, then runs the **125** tests — the 120-test SQLite suite plus 5 live
+  models, then runs the **153** tests — the 148-test SQLite suite plus 5 live
   PostgreSQL checks against `postgres:15-alpine` (`TEST_DATABASE_URL`)
 - **Frontend**: installs dependencies, runs `tsc` type-check and a production build
 
@@ -280,7 +301,10 @@ test while `uvicorn app.main:app` refused to boot.
 | Sessions stop working after a restart | `SECRET_KEY` is the placeholder, so a new ephemeral key was generated. Set it in `.env`. |
 | Database connection failed | Ensure PostgreSQL is running; check `DATABASE_URL` credentials |
 | `Permission denied` writing the Excel register in Docker | The container runs as non-root. Use the named volumes in `docker-compose.yml` rather than bind-mounting `./exports`. |
-| Refreshing `/student` or `/analytics` returns 404 | The proxy has no SPA fallback. Use `frontend/nginx.conf` (`try_files $uri $uri/ /index.html`). |
+| Refreshing `/student`, `/analytics` or `/stats` returns 404 | The proxy has no SPA fallback. Use `frontend/nginx.conf` (`try_files $uri $uri/ /index.html`). |
+| Audit verify reports `Entry has no chain hash` for old rows | The database was upgraded offline or rows were inserted outside the app. Upgrade online via `alembic upgrade head` to backfill, or investigate the raw insert. |
+| Audit verify reports a broken link at an entry | An audit row was edited, deleted, reordered or inserted after it was written (`prev_hash` or content mismatch). Restore from a known-good backup. |
+| Roster import returns 403 | Only `admin` and `placement_officer` may import or edit the roster; `viewer` accounts are read-only. |
 | Frontend loads but every request 404s | `/api` is not proxied to the backend. Compose handles this via nginx; for a manual deploy add the proxy block. |
 | Notifications never connect | The socket URL is derived from the page origin. Behind a proxy, forward `Upgrade`/`Connection` headers, or set `VITE_WS_URL`. |
 | OAuth fails | Verify `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and that the redirect URI matches Google Cloud Console exactly |

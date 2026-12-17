@@ -20,6 +20,7 @@ from app.models.user import User
 from app.services.report_service.service import (
     generate_branch_report,
     generate_company_report,
+    generate_institution_report,
     generate_placement_report,
 )
 
@@ -60,6 +61,37 @@ def generate_placement_report_endpoint(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": 'attachment; filename="placement_report.pdf"'},
+    )
+
+
+@router.get(
+    "/institution",
+    summary="Generate institution placement report PDF",
+)
+def generate_institution_report_endpoint(
+    current_user: CurrentUser,
+    academic_year: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Generate the NAAC/NIRF-style institution report as a PDF."""
+    try:
+        pdf_bytes = generate_institution_report(db=db, academic_year=academic_year)
+    except Exception as exc:
+        logger.exception("Failed to generate institution report")
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate report: {exc}",
+        )
+
+    filename = (
+        f"institution_report_{academic_year}.pdf"
+        if academic_year
+        else "institution_report.pdf"
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

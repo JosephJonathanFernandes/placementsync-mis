@@ -13,5 +13,7 @@ class AuditLogOut(BaseModel):
     action: str
     changed_by: Optional[str] = None
     changed_at: Optional[datetime] = None
+    prev_hash: Optional[str] = None
+    entry_hash: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

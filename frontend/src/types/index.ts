@@ -122,6 +122,20 @@ export interface AuditLogOut {
   action: string;
   changed_by: string | null;
   changed_at: string | null;
+  prev_hash: string | null;
+  entry_hash: string | null;
+}
+
+export interface AuditVerification {
+  valid: boolean;
+  algorithm: string;
+  genesis_hash: string;
+  total_entries: number;
+  checked_entries: number;
+  first_invalid_id: number | null;
+  reason: string | null;
+  head_hash: string | null;
+  verified_at: string;
 }
 
 export interface UserOut {
@@ -319,3 +333,136 @@ export interface AnalyticsSeries {
   labels: string[];
   values: number[];
 }
+
+// ---------------------------------------------------------------------------
+// Student roster (Phase 23)
+// ---------------------------------------------------------------------------
+
+export interface StudentRosterOut {
+  id: number;
+  name: string;
+  registration_number: string | null;
+  branch: string | null;
+  email: string | null;
+  phone: string | null;
+  cgpa: number | null;
+  backlogs: number | null;
+  academic_year: string | null;
+  is_active: boolean;
+  placement_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudentRosterPage {
+  total: number;
+  items: StudentRosterOut[];
+}
+
+export interface PlacementHistoryItem {
+  id: number;
+  company_name: string | null;
+  job_role: string | null;
+  package: string | null;
+  selection_date: string | null;
+  status: string;
+  approval_status: string;
+  approved_by: string | null;
+  created_at: string;
+}
+
+export interface StudentDetailOut extends StudentRosterOut {
+  placements: PlacementHistoryItem[];
+  has_portal_account: boolean;
+  portal_verified: boolean | null;
+}
+
+export interface StudentRosterUpdate {
+  name?: string;
+  branch?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  cgpa?: number | null;
+  backlogs?: number | null;
+  academic_year?: string | null;
+  is_active?: boolean;
+}
+
+export interface RosterImportPreviewRow {
+  row: number;
+  action: "create" | "update" | "unchanged";
+  registration_number: string;
+  name: string | null;
+  branch: string | null;
+  changed_fields: string[];
+}
+
+export interface RosterImportResult {
+  dry_run: boolean;
+  total_rows: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  errors: string[];
+  preview: RosterImportPreviewRow[];
+  preview_truncated: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Institution report / public stats (Phase 23)
+// ---------------------------------------------------------------------------
+
+export interface BranchReportRow {
+  branch: string;
+  students: number;
+  active_students?: number;
+  placed_students: number;
+  offers: number;
+  placement_rate: number;
+  highest_package: number | null;
+  average_package: number | null;
+  median_package: number | null;
+}
+
+export interface RecruiterReportRow {
+  company: string;
+  offers: number;
+  unique_students: number;
+  highest_package: number | null;
+  average_package?: number | null;
+}
+
+export interface InstitutionOutcomes {
+  higher_studies_admitted: number;
+  government_jobs_selected: number;
+  active_startups: number;
+}
+
+interface PlacementReportBase {
+  academic_year: string | null;
+  scope: string;
+  generated_at: string;
+  available_academic_years: string[];
+  total_students: number;
+  placed_students: number;
+  total_offers: number;
+  placement_rate: number;
+  total_recruiters: number;
+  highest_package: number | null;
+  average_package: number | null;
+  median_package: number | null;
+  offers_per_student: number;
+  offers_per_placed_student: number;
+  package_distribution: Record<string, number>;
+  branch_stats: BranchReportRow[];
+  top_recruiters: RecruiterReportRow[];
+  outcomes: InstitutionOutcomes;
+}
+
+export interface InstitutionReport extends PlacementReportBase {
+  source: string;
+  active_students: number;
+}
+
+export interface PublicPlacementStats extends PlacementReportBase {}

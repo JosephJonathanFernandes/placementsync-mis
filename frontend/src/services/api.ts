@@ -29,6 +29,13 @@ import type {
   VerificationSummary,
   AnalyticsDashboard,
   AnalyticsSeries,
+  AuditVerification,
+  StudentRosterPage,
+  StudentDetailOut,
+  StudentRosterUpdate,
+  RosterImportResult,
+  InstitutionReport,
+  PublicPlacementStats,
 } from "@/types";
 
 const api: AxiosInstance = axios.create({
@@ -234,6 +241,35 @@ export const auditService = {
   }) => api.get<AuditLogOut[]>("/audit", { params }),
   summary: () =>
     api.get<Record<string, Record<string, number>>>("/audit/summary"),
+  verify: () => api.get<AuditVerification>("/audit/verify"),
+};
+
+// ---------------------------------------------------------------------------
+// Student roster (Phase 23)
+// ---------------------------------------------------------------------------
+
+export const studentsService = {
+  list: (params?: {
+    search?: string;
+    branch?: string;
+    academic_year?: string;
+    is_active?: boolean;
+    skip?: number;
+    limit?: number;
+  }) => api.get<StudentRosterPage>("/students", { params }),
+  template: () =>
+    api.get<Blob>("/students/template", { responseType: "blob" }),
+  detail: (id: number) => api.get<StudentDetailOut>(`/students/${id}`),
+  update: (id: number, data: StudentRosterUpdate) =>
+    api.put<StudentDetailOut>(`/students/${id}`, data),
+  importRoster: (file: File, dryRun = false) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post<RosterImportResult>("/students/import", form, {
+      params: { dry_run: dryRun },
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -273,6 +309,11 @@ export const reportsService = {
     }),
   branch: (branchName: string) =>
     api.get<Blob>(`/reports/branch/${encodeURIComponent(branchName)}`, {
+      responseType: "blob",
+    }),
+  institution: (academicYear?: string) =>
+    api.get<Blob>("/reports/institution", {
+      params: academicYear ? { academic_year: academicYear } : {},
       responseType: "blob",
     }),
 };
@@ -535,6 +576,30 @@ export const analyticsService = {
       stages: Array<{ stage: string; count: number }>;
       submissions: { pending: number; approved: number; rejected: number };
     }>("/analytics/funnel"),
+  institution: (academicYear?: string) =>
+    api.get<InstitutionReport>("/analytics/institution", {
+      params: academicYear ? { academic_year: academicYear } : {},
+    }),
+};
+
+// ---------------------------------------------------------------------------
+// Public statistics (Phase 23)
+//
+// A separate axios instance with no auth interceptor and no 401 redirect: the
+// public stats page is viewable without signing in, and a stale staff token
+// must not bounce a visitor to the login screen.
+// ---------------------------------------------------------------------------
+
+const publicApi: AxiosInstance = axios.create({
+  baseURL: "/api",
+  headers: { "Content-Type": "application/json" },
+});
+
+export const publicService = {
+  placementStats: (academicYear?: string) =>
+    publicApi.get<PublicPlacementStats>("/public/placement-stats", {
+      params: academicYear ? { academic_year: academicYear } : {},
+    }),
 };
 
 // ---------------------------------------------------------------------------

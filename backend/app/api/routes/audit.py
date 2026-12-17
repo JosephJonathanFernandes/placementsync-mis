@@ -1,4 +1,4 @@
-"""Audit log API routes (Phase 5 + Phase 7 auth)."""
+"""Audit log API routes (Phase 5 + Phase 7 auth + Phase 23 integrity)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.core.logging import logger
 from app.models.audit_log import AuditLog
 from app.schemas.audit_log import AuditLogOut
+from app.services.audit_chain import verify_audit_chain
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
@@ -49,8 +50,6 @@ def audit_summary(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Return counts of audit actions by table."""
-    from sqlalchemy import func
-
     rows = (
         db.query(AuditLog.table_name, AuditLog.action, func.count(AuditLog.id))
         .group_by(AuditLog.table_name, AuditLog.action)
@@ -61,3 +60,28 @@ def audit_summary(
         summary.setdefault(table, {})[action] = int(count)
     logger.info("Audit summary requested by user %s", current_user.username)
     return summary
+
+
+@router.get(
+    "/verify",
+    summary="Verify the audit hash chain (auth required)",
+)
+def verify_audit_integrity(
+    current_user: CurrentUser,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Recompute the chain and report the first entry that does not match.
+
+    A valid result means no audit row was edited, inserted or reordered after
+    it was written. Truncating the newest rows is not detectable without an
+    external anchor, which is documented rather than hidden.
+    """
+    result = verify_audit_chain(db)
+    logger.info(
+        "Audit chain verification by %s: %s",
+        current_user.username,
+        "valid"
+        if result["valid"]
+        else f"broken at entry {result['first_invalid_id']}",
+    )
+    return result

@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   CalendarDays,
   BarChart3,
+  GraduationCap,
+  Landmark,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -27,9 +29,11 @@ const NAV = [
   { name: "Email Inbox", href: "/inbox", icon: Mail },
   { name: "Review Queue", href: "/review", icon: ClipboardList },
   { name: "Verification", href: "/verification", icon: ShieldCheck },
+  { name: "Students", href: "/students", icon: GraduationCap },
   { name: "Placement Register", href: "/register", icon: Table },
   { name: "Drives", href: "/drives", icon: CalendarDays },
   { name: "Analytics", href: "/analytics", icon: BarChart3 },
+  { name: "Institution Report", href: "/institution", icon: Landmark },
   { name: "Audit Log", href: "/audit", icon: FileText },
   { name: "Backup", href: "/backup", icon: Save },
   { name: "Reports", href: "/reports", icon: FileTextIcon },

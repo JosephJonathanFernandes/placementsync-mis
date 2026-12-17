@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-125%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-153%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -31,6 +31,9 @@ Around that core sits the placement-office workflow:
 13. **Placement drives** — create a drive with CGPA/branch/year eligibility, let students apply, and move candidates through applied → shortlisted → interviewed → selected.
 14. **Advanced analytics** — trends, package bands, branch averages, repeat recruiters, year-over-year comparison and an application funnel.
 15. **Bulk import** — officer-uploaded CSV/Excel becomes approved register rows, with alias-tolerant headers, duplicate skipping and an audit entry.
+16. **Student roster** — import a CSV/Excel roster (with a dry-run preview before anything is saved), keep master data (registration number, branch, contact details, CGPA, backlogs, batch, active status), search the roster, and inspect each student's master data and placement history. Re-importing updates by registration number and blank cells never erase existing values.
+17. **Institution report pack** — a NAAC/NIRF-style cohort report (students on the roster, optionally filtered by academic year) with placement rate, offers per student, highest/average/median package, package bands, branch-wise and recruiter tables, and other outcomes (higher studies, government jobs, startups). Downloadable as a PDF, plus an unauthenticated aggregate-only public stats page at `/stats`.
+18. **Tamper-evident audit chain** — every audit entry is chained to the previous one with SHA-256 (`prev_hash` / `entry_hash`). The Audit Log page verifies the chain and names the first entry that was modified, deleted, inserted or reordered.
 
 ## Core principles
 
@@ -56,7 +59,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (120 locally, 125 in CI) |
+| Tests | pytest (148 locally, 153 in CI) |
 
 ## Project structure
 
@@ -65,21 +68,22 @@ placement-sync/
 ├── backend/
 │   ├── app/
 │   │   ├── api/routes/       # auth, emails, extraction, records, audit, backup, reports,
-│   │   │                     # student_portal, verification, drive, analytics, bulk_import
+│   │   │                     # student_portal, verification, drive, analytics, bulk_import,
+│   │   │                     # students, public
 │   │   ├── core/             # config, database, logging, security, migrations
 │   │   ├── models/           # SQLAlchemy models
 │   │   ├── schemas/          # Pydantic schemas
 │   │   └── services/         # classification, email, excel, extraction, gmail, attachment,
-│   │                         # analytics, reports, bulk_import, notification
+│   │                         # analytics, reports, bulk_import, notification, roster, audit_chain
 │   ├── alembic/              # migration environment + versions/
 │   ├── alembic.ini
-│   ├── tests/                # 120 local tests (125 in CI)
+│   ├── tests/                # 148 local tests (153 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/            # Dashboard, Inbox, Review, Verification, Register, Drives,
-│   │   │                     # Analytics, Reports, Audit, Backup, Settings,
-│   │   │                     # StudentLogin, StudentPortal
+│   │   ├── pages/            # Dashboard, Inbox, Review, Verification, Students, Register,
+│   │   │                     # Drives, Analytics, InstitutionReport, Reports, Audit, Backup,
+│   │   │                     # Settings, PublicStats, StudentLogin, StudentPortal
 │   │   ├── components/       # Layout, Panel
 │   │   ├── hooks/            # useNotifications (WebSocket)
 │   │   ├── services/         # Axios clients (staff + student)
@@ -102,11 +106,14 @@ placement-sync/
 | **Email Inbox** | Upload `.eml` or fetch from Gmail, view processing status |
 | **Review Queue** | Original email + extracted students, approve/edit/reject |
 | **Verification** | Student submissions, offer letters and student accounts awaiting an officer decision |
+| **Students** | Roster search/filter, CSV/Excel import with dry-run preview, master data edit, placement history |
 | **Placement Register** | Searchable table of approved records, Excel export |
 | **Drives** | Drive creation with eligibility rules and per-drive application pipeline |
 | **Analytics** | Trends, package bands, branch averages, repeat recruiters, funnel, year comparison |
+| **Institution Report** | Cohort report with year filter, KPI cards, branch/recruiter tables, PDF download |
 | **Reports** | PDF register / company / branch reports |
-| **Audit Log** | Change history, summary counts by table/action |
+| **Audit Log** | Change history, summary counts, SHA-256 hash-chain integrity verification |
+| **Public stats** | `/stats` — unauthenticated page showing aggregate placement numbers only |
 | **Backup** | Database & Excel backup download, restore instructions |
 | **Settings** | Academic year, Excel path, Gmail connection |
 | **Student portal** | `/student` — overview, submit placement, track applications, apply to drives, upload offer letters |
@@ -178,9 +185,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**125 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, migration integrity and PostgreSQL compatibility.
+**153 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, migration integrity (including the audit backfill) and PostgreSQL compatibility.
 
-Locally the suite reports `120 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 125 run there.
+Locally the suite reports `148 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 153 run there.
 
 ## Changing the schema
 
@@ -203,8 +210,8 @@ surfacing as a 500 in production.
 | Role | Where to sign in | Can do |
 |------|------------------|--------|
 | `admin` | `/login` | Everything, including user management |
-| `placement_officer` | `/login` | Review, verification, drives, bulk import, analytics, reports |
-| `viewer` | `/login` | Read-only register and reports |
+| `placement_officer` | `/login` | Review, verification, drives, bulk import, roster import/edits, analytics, institution report, reports |
+| `viewer` | `/login` | Read-only register, roster, analytics, reports and PDF exports |
 | Student | `/student/login` | Track applications, apply to drives, submit placements, upload offer letters |
 
 Students use a separate token (`placementsync_student_token`) and a separate API client, so a student session can never be used to call staff endpoints — and a staff token can never be used to act as a student.
@@ -225,6 +232,16 @@ Officer opens Verification → Student submissions
 ```
 
 Bulk CSV/Excel import is the exception: an officer uploading a file *is* the human approval step, so those rows are stored as `approved` and audit logged with `action="bulk_import"`.
+
+### Roster, institution report and audit chain
+
+**Student roster.** Download the CSV template from **Students → Template** (columns: `name`, `registration_number`, `branch`, `email`, `phone`, `cgpa`, `backlogs`, `academic_year`, `is_active`; common aliases like `Reg. No`, `Dept`, `Mobile`, `Batch` are accepted too). **Preview changes** runs the import as a dry run and rolls it back — nothing is written until **Commit import**. Re-imports upsert by registration number and blank cells never erase existing values. Officers can also edit master data in the student drawer; every edit is audit logged.
+
+**Institution report.** The cohort is the student roster, optionally filtered by `academic_year`. Only approved register records count as offers, and the placement-rate denominator is every student in the cohort (inactive/alumni included), with active students shown separately. The PDF pack (`GET /api/reports/institution`) and the on-screen report read the same service, so they cannot disagree. The public page at `/stats` (`GET /api/public/placement-stats`) calls a whitelist that exposes aggregate counts, rates and recruiter names only — never a student name, registration number, email or phone.
+
+**Audit chain.** Each `audit_logs` row stores `prev_hash` (the previous row's `entry_hash`, or 64 zeros for the first entry) and `entry_hash` = SHA-256 over the canonical JSON of `table_name, record_id, action, old_values, new_values, changed_by` plus `prev_hash`. Hashes are assigned in a SQLAlchemy `before_flush` hook so multiple entries in one commit link correctly. `GET /api/audit/verify` (shown on the Audit Log page) recomputes the whole chain and returns `valid`, `total_entries`, `checked_entries`, `first_invalid_id`, `reason` and `head_hash`. Copy the head hash and keep it outside the database: the chain detects edits, deletions, insertions and reordering, but truncating the newest entries can only be caught by comparing the head hash against an earlier external copy.
+
+The Phase 23 migration (`9d2b66ed5521`) adds the roster columns and hash columns, and backfills hashes for audit rows that existed before the upgrade so a Phase 22 database verifies cleanly immediately.
 
 ## Gmail OAuth setup (Phase 2+)
 
@@ -257,11 +274,20 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `GET` | `/api/gmail/messages` | List placement-related Gmail messages |
 | `POST` | `/api/gmail/process` | Fetch & process new Gmail messages |
 | `GET` | `/api/audit` | Audit log entries |
+| `GET` | `/api/audit/verify` | Verify the audit hash chain |
 | `POST` | `/api/backup/database` | Download DB backup |
 | `POST` | `/api/backup/excel` | Download Excel backup |
 | `GET` | `/api/reports/placement` | PDF placement register (filterable) |
 | `GET` | `/api/reports/company/{name}` | PDF company report |
 | `GET` | `/api/reports/branch/{name}` | PDF branch report |
+| `GET` | `/api/reports/institution` | PDF institution report pack (optional `academic_year`) |
+| `GET` | `/api/students` | Search / list the student roster |
+| `GET` | `/api/students/template` | Download a CSV roster import template |
+| `POST` | `/api/students/import` | Import students from CSV/XLSX (`dry_run=true` previews, officer only) |
+| `GET` | `/api/students/{id}` | Student master data and placement history |
+| `PUT` | `/api/students/{id}` | Update student master data (officer only) |
+| `GET` | `/api/analytics/institution` | Institution-wide cohort report (officer only) |
+| `GET` | `/api/public/placement-stats` | Public aggregate-only placement stats (no auth) |
 | `POST` | `/api/auth/student/register` | Create a student portal account |
 | `POST` | `/api/auth/student/login` | Student sign-in (returns a student-typed JWT) |
 | `GET` | `/api/student/dashboard` | Personal placement statistics |
@@ -315,6 +341,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 18–20 — Advanced analytics dashboard
 - [x] Phase 21 - Portal ↔ register integration, officer verification queue, drives, analytics UI, bulk-import hardening
 - [x] Phase 22 - Alembic migrations, startup schema verification, drift guard in tests (125 tests)
+- [x] Phase 23 - Student roster master data + import, institution report pack + public stats, tamper-evident audit hash chain (153 tests)
 
 ### Verified-not-stubbed
 

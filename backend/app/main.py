@@ -29,10 +29,12 @@ from app.api.routes import (
     extraction,
     gmail,
     notifications,
+    public,
     records,
     reports,
     scheduler,
     student_portal,
+    students,
     tracking,
     verification,
 )
@@ -87,6 +89,9 @@ app = FastAPI(
     * **Authentication**: JWT-based auth with role-based access control (admin, placement_officer, viewer)
     * **Automation**: Scheduled email polling via APScheduler
     * **Bulk Operations**: Approve/reject multiple extraction results at once
+    * **Student Roster**: CSV/XLSX import with dry-run preview, master data and placement history
+    * **Institution Reports**: NAAC/NIRF-style cohort report, PDF export and public aggregate stats
+    * **Tamper-evident Audit**: SHA-256 hash chain over every audit entry with `/api/audit/verify`
 
     ## Authentication
 
@@ -101,7 +106,7 @@ app = FastAPI(
 
     Open an issue on GitHub for bugs or feature requests.
     """,
-    version="1.0.0-phase8",
+    version="1.0.0-phase23",
     contact={
         "name": "PlacementSync Support",
         "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/issues",
@@ -123,8 +128,12 @@ app = FastAPI(
         {"name": "excel", "description": "Excel placement register export"},
         {"name": "gmail", "description": "Gmail OAuth and email fetching"},
         {"name": "scheduler", "description": "Automatic email polling scheduler"},
-        {"name": "audit", "description": "Audit log entries"},
+        {"name": "audit", "description": "Audit log entries and hash-chain integrity verification"},
         {"name": "backup", "description": "Database and Excel backup/restore"},
+        {"name": "students", "description": "Student roster import, master data and placement history"},
+        {"name": "analytics", "description": "Placement analytics and institution-wide reports"},
+        {"name": "reports", "description": "PDF reports including the institution report pack"},
+        {"name": "public", "description": "Unauthenticated aggregate placement statistics"},
     ],
 )
 
@@ -160,6 +169,8 @@ app.include_router(bulk_import.router)
 app.include_router(email_send.router)
 app.include_router(analytics.router)
 app.include_router(verification.router)
+app.include_router(students.router)
+app.include_router(public.router)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -226,7 +237,7 @@ def custom_openapi():
         return app.openapi_schema
     openapi_schema = get_openapi(
         title="PlacementSync",
-        version="1.0.0-phase8",
+        version="1.0.0-phase23",
         description=app.description,
         routes=app.routes,
         servers=app.servers,
@@ -245,7 +256,7 @@ def custom_openapi():
     }
     # Apply bearer auth to all endpoints except health, auth, and docs
     for path, methods in openapi_schema["paths"].items():
-        if not path.startswith("/api/auth") and path not in ["/health", "/docs", "/redoc", "/openapi.json"]:
+        if not path.startswith(("/api/auth", "/api/public")) and path not in ["/health", "/docs", "/redoc", "/openapi.json"]:
             for method in methods:
                 if methods[method].get("security") is None:
                     methods[method]["security"] = [{"BearerAuth": []}]

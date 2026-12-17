@@ -12,6 +12,9 @@ import { Reports } from "@/pages/Reports";
 import { Verification } from "@/pages/Verification";
 import { Drives } from "@/pages/Drives";
 import { Analytics } from "@/pages/Analytics";
+import { Students } from "@/pages/Students";
+import { InstitutionReport } from "@/pages/InstitutionReport";
+import { PublicStats } from "@/pages/PublicStats";
 import { StudentLogin } from "@/pages/StudentLogin";
 import { StudentPortal } from "@/pages/StudentPortal";
 import { getStudentToken, getToken } from "@/services/api";
@@ -48,6 +51,7 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/stats" element={<PublicStats />} />
         <Route path="/student/login" element={<StudentLogin />} />
         <Route
           path="/student"
@@ -61,10 +65,12 @@ export function App() {
         <Route path="/" element={<StaffPage><Dashboard /></StaffPage>} />
         <Route path="/inbox" element={<StaffPage><Inbox /></StaffPage>} />
         <Route path="/review" element={<StaffPage><Review /></StaffPage>} />
+        <Route path="/students" element={<StaffPage><Students /></StaffPage>} />
         <Route path="/register" element={<StaffPage><Register /></StaffPage>} />
         <Route path="/verification" element={<StaffPage><Verification /></StaffPage>} />
         <Route path="/drives" element={<StaffPage><Drives /></StaffPage>} />
         <Route path="/analytics" element={<StaffPage><Analytics /></StaffPage>} />
+        <Route path="/institution" element={<StaffPage><InstitutionReport /></StaffPage>} />
         <Route path="/reports" element={<StaffPage><Reports /></StaffPage>} />
         <Route path="/audit" element={<StaffPage><Audit /></StaffPage>} />
         <Route path="/backup" element={<StaffPage><BackupPage /></StaffPage>} />

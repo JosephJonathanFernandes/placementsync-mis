@@ -33,6 +33,7 @@ from app.core.logging import logger
 from app.models.company import Company
 from app.models.placement_record import PlacementRecord
 from app.models.student import Student
+from app.services.analytics_service import analytics_service
 from sqlalchemy import func
 
 from sqlalchemy.orm import Session
@@ -254,6 +255,174 @@ def generate_placement_report(
     company_table = Table(company_data, colWidths=[2.0 * inch, 1.0 * inch])
     company_table.setStyle(_table_style())
     elements.append(company_table)
+
+    doc.build(elements, onFirstPage=_header_footer, onLaterPages=_header_footer)
+    buffer.seek(0)
+    return buffer.read()
+
+
+def _format_number(value: Any) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float):
+        return f"{value:.2f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def generate_institution_report(
+    db: Session,
+    academic_year: Optional[str] = None,
+) -> bytes:
+    """Generate the institution-wide placement pack as a PDF.
+
+    Mirrors ``GET /api/analytics/institution`` exactly: the same service builds
+    the numbers, so the PDF and the on-screen report cannot disagree.
+    """
+    report = analytics_service.get_institution_report(db, academic_year)
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=letter,
+        rightMargin=0.75 * inch,
+        leftMargin=0.75 * inch,
+        topMargin=0.75 * inch,
+        bottomMargin=0.75 * inch,
+        title="Institution Placement Report",
+        author="PlacementSync",
+    )
+
+    styles = _get_styles()
+    elements: list = []
+
+    elements.append(Paragraph("Institution Placement Report", styles["title"]))
+    elements.append(Paragraph(f"Scope: {report['scope']}", styles["subtitle"]))
+    elements.append(
+        Paragraph(
+            f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}"
+            f" · Source: {report['source']}",
+            styles["body"],
+        )
+    )
+    elements.append(Spacer(1, 12))
+
+    summary_data = [
+        ["Metric", "Value"],
+        ["Students on roster", str(report["total_students"])],
+        ["Active students", str(report["active_students"])],
+        ["Students placed", str(report["placed_students"])],
+        ["Placement rate", f"{report['placement_rate']}%"],
+        ["Total offers", str(report["total_offers"])],
+        ["Recruiters", str(report["total_recruiters"])],
+        ["Offers per student", _format_number(report["offers_per_student"])],
+        [
+            "Offers per placed student",
+            _format_number(report["offers_per_placed_student"]),
+        ],
+        ["Highest package (LPA)", _format_number(report["highest_package"])],
+        ["Average package (LPA)", _format_number(report["average_package"])],
+        ["Median package (LPA)", _format_number(report["median_package"])],
+    ]
+    summary_table = Table(summary_data, colWidths=[3.2 * inch, 1.6 * inch])
+    summary_table.setStyle(_table_style())
+    elements.append(summary_table)
+    elements.append(Spacer(1, 16))
+
+    elements.append(Paragraph("Branch-wise Placement", styles["heading"]))
+    if report["branch_stats"]:
+        branch_data = [
+            [
+                "Branch",
+                "Students",
+                "Placed",
+                "Rate %",
+                "Avg LPA",
+                "Median LPA",
+                "Highest LPA",
+                "Offers",
+            ]
+        ]
+        for row in report["branch_stats"]:
+            branch_data.append(
+                [
+                    row["branch"],
+                    str(row["students"]),
+                    str(row["placed_students"]),
+                    f"{row['placement_rate']}",
+                    _format_number(row["average_package"]),
+                    _format_number(row["median_package"]),
+                    _format_number(row["highest_package"]),
+                    str(row["offers"]),
+                ]
+            )
+        branch_table = Table(
+            branch_data,
+            colWidths=[
+                1.2 * inch,
+                0.7 * inch,
+                0.6 * inch,
+                0.7 * inch,
+                0.8 * inch,
+                0.8 * inch,
+                0.8 * inch,
+                0.6 * inch,
+            ],
+        )
+        branch_table.setStyle(_table_style())
+        elements.append(branch_table)
+    else:
+        elements.append(
+            Paragraph("No students on the roster for this scope.", styles["body"])
+        )
+    elements.append(Spacer(1, 16))
+
+    elements.append(Paragraph("Top Recruiters", styles["heading"]))
+    if report["top_recruiters"]:
+        recruiter_data = [
+            ["Company", "Offers", "Students", "Avg LPA", "Highest LPA"]
+        ]
+        for row in report["top_recruiters"]:
+            recruiter_data.append(
+                [
+                    row["company"],
+                    str(row["offers"]),
+                    str(row["unique_students"]),
+                    _format_number(row["average_package"]),
+                    _format_number(row["highest_package"]),
+                ]
+            )
+        recruiter_table = Table(
+            recruiter_data,
+            colWidths=[2.6 * inch, 0.8 * inch, 0.9 * inch, 0.9 * inch, 1.0 * inch],
+        )
+        recruiter_table.setStyle(_table_style())
+        elements.append(recruiter_table)
+    else:
+        elements.append(
+            Paragraph("No approved offers for this scope.", styles["body"])
+        )
+    elements.append(Spacer(1, 16))
+
+    elements.append(Paragraph("Package Distribution", styles["heading"]))
+    distribution_data = [["Package band", "Offers"]]
+    for band, count in report["package_distribution"].items():
+        distribution_data.append([band, str(count)])
+    distribution_table = Table(distribution_data, colWidths=[2.2 * inch, 1.0 * inch])
+    distribution_table.setStyle(_table_style())
+    elements.append(distribution_table)
+    elements.append(Spacer(1, 16))
+
+    elements.append(Paragraph("Other Outcomes", styles["heading"]))
+    outcomes = report["outcomes"]
+    outcome_data = [
+        ["Outcome", "Count"],
+        ["Higher studies admitted", str(outcomes["higher_studies_admitted"])],
+        ["Government jobs selected", str(outcomes["government_jobs_selected"])],
+        ["Active startups", str(outcomes["active_startups"])],
+    ]
+    outcome_table = Table(outcome_data, colWidths=[3.0 * inch, 1.0 * inch])
+    outcome_table.setStyle(_table_style())
+    elements.append(outcome_table)
 
     doc.build(elements, onFirstPage=_header_footer, onLaterPages=_header_footer)
     buffer.seek(0)

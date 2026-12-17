@@ -54,7 +54,10 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
-        render_as_batch=_is_sqlite(url),
+        # Batch mode reflects the live table to rebuild it, which offline mode
+        # cannot do. Emit plain ALTER/CREATE statements instead; offline SQL is
+        # for review, and online SQLite migrations still use batch mode.
+        render_as_batch=False,
     )
 
     with context.begin_transaction():

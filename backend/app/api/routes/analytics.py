@@ -36,6 +36,21 @@ def get_dashboard_stats(
 
 
 @router.get(
+    "/institution",
+    summary="Institution-wide placement report (placement officer only)",
+)
+def get_institution_report(
+    current_user: PlacementOfficerUser,
+    academic_year: str | None = Query(
+        None, description="Limit the cohort to one academic year, e.g. 2025-26"
+    ),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Cohort-based placement report used for NAAC/NIRF style submissions."""
+    return analytics_service.get_institution_report(db, academic_year)
+
+
+@router.get(
     "/trends",
     summary="Get placement trends over time (placement officer only)",
 )

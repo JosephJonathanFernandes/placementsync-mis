@@ -184,3 +184,62 @@ def test_missing_column_is_reported_rather_than_crashing_later(tmp_path, monkeyp
             migrations.verify_schema()
     finally:
         database.reset_engine()
+
+
+def test_phase23_migration_backfills_the_audit_chain(tmp_path):
+    """Existing audit rows are chained by the migration, not left unhashed."""
+    from app.models.audit_log import GENESIS_HASH, compute_entry_hash
+
+    url = f"sqlite:///{(tmp_path / 'backfill.db').as_posix()}"
+    config = _config(url)
+
+    # Stop at Phase 22, where audit_logs has no hash columns yet.
+    command.upgrade(config, "633bd8952f2e")
+
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        for table, action, payload in (
+            ("students", "update", '{"name": "Asha Rao"}'),
+            ("placement_records", "approve", '{"company": "Acme Corp"}'),
+            ("students", "update", '{"cgpa": 8.7}'),
+        ):
+            connection.execute(
+                text(
+                    "INSERT INTO audit_logs "
+                    "(table_name, action, old_values, new_values, changed_by) "
+                    "VALUES (:table_name, :action, '{}', :new_values, 'officer')"
+                ),
+                {"table_name": table, "action": action, "new_values": payload},
+            )
+    engine.dispose()
+
+    command.upgrade(config, "head")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    "SELECT table_name, record_id, action, old_values, new_values, "
+                    "changed_by, prev_hash, entry_hash FROM audit_logs ORDER BY id"
+                )
+            ).fetchall()
+    finally:
+        engine.dispose()
+
+    assert len(rows) == 3
+    prev_hash = GENESIS_HASH
+    for row in rows:
+        expected = compute_entry_hash(
+            table_name=row.table_name,
+            record_id=row.record_id,
+            action=row.action,
+            old_values=row.old_values,
+            new_values=row.new_values,
+            changed_by=row.changed_by,
+            prev_hash=prev_hash,
+        )
+        assert row.prev_hash == prev_hash
+        assert row.entry_hash == expected
+        prev_hash = expected
+
