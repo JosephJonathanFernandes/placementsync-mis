@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { Panel } from "@/components/Panel";
+import { OfferStatusBadge } from "@/components/OfferStatusBadge";
 import { bulkImportService, recordsService, excelService } from "@/services/api";
 import type { PlacementRecordWithDetails } from "@/types";
 
@@ -89,7 +90,8 @@ export function Register() {
         <div>
           <h1 className="text-2xl font-bold">Placement Register</h1>
           <p className="text-gray-500 text-sm">
-            Approved placement records. Use the Excel export to publish the official register.
+            Approved placement records. Use the Excel export to publish the official register;
+            update offer outcomes from <span className="font-medium text-gray-700">Offers &amp; Policy</span>.
           </p>
         </div>
         <div className="flex items-end gap-2">
@@ -227,18 +229,19 @@ export function Register() {
                 <th>CTC</th>
                 <th>Date</th>
                 <th>Status</th>
+                <th>Offer</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="h-32 text-center text-gray-500">
+                  <td colSpan={9} className="h-32 text-center text-gray-500">
                     Loading…
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="h-32 text-center text-gray-500">
+                  <td colSpan={9} className="h-32 text-center text-gray-500">
                     No records yet. Approve students from the review queue or import a CSV.
                   </td>
                 </tr>
@@ -253,6 +256,9 @@ export function Register() {
                     <td className="text-sm">{r.package ?? "—"}</td>
                     <td className="text-sm">{r.selection_date ?? "—"}</td>
                     <td className="text-sm">{r.status}</td>
+                    <td>
+                      <OfferStatusBadge status={r.offer_status} />
+                    </td>
                   </tr>
                 ))
               )}

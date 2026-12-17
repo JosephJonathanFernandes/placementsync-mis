@@ -403,6 +403,27 @@ def generate_institution_report(
         )
     elements.append(Spacer(1, 16))
 
+    elements.append(Paragraph("Offer Outcomes", styles["heading"]))
+    lifecycle = report["offer_lifecycle"]
+    status_counts = lifecycle["by_status"]
+    offer_data = [
+        ["Stage", "Value"],
+        ["Offered", str(status_counts.get("offered", 0))],
+        ["Accepted", str(status_counts.get("accepted", 0))],
+        ["Declined", str(status_counts.get("declined", 0))],
+        ["Joined", str(status_counts.get("joined", 0))],
+        ["Revoked", str(status_counts.get("revoked", 0))],
+        ["Students with offers", str(lifecycle["students_with_offers"])],
+        ["Students accepted", str(lifecycle["students_accepted"])],
+        ["Students joined", str(lifecycle["students_joined"])],
+        ["Acceptance rate", f"{lifecycle['acceptance_rate']}%"],
+        ["Joining rate", f"{lifecycle['joining_rate']}%"],
+    ]
+    offer_table = Table(offer_data, colWidths=[2.2 * inch, 1.2 * inch])
+    offer_table.setStyle(_table_style())
+    elements.append(offer_table)
+    elements.append(Spacer(1, 16))
+
     elements.append(Paragraph("Package Distribution", styles["heading"]))
     distribution_data = [["Package band", "Offers"]]
     for band, count in report["package_distribution"].items():

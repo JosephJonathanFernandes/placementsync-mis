@@ -10,17 +10,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, PlacementOfficerUser
 from app.core.database import get_db
 from app.core.logging import logger
 from app.models.company import Company
 from app.models.extraction_result import ExtractionResult
 from app.models.placement_record import PlacementRecord
 from app.models.student import Student
+from app.schemas.offer import OfferStatusResponse, OfferStatusUpdate
 from app.schemas.placement_record import (
     PlacementRecordOut,
     PlacementRecordWithDetails,
 )
+from app.services.offer_policy import OFFER_STATUSES, apply_offer_status
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
@@ -188,6 +190,86 @@ def stats(
     }
 
 
+@router.patch(
+    "/{record_id}/offer-status",
+    response_model=OfferStatusResponse,
+    summary="Update an offer's lifecycle status (placement officer only)",
+)
+def update_offer_status(
+    current_user: PlacementOfficerUser,
+    record_id: int,
+    payload: OfferStatusUpdate,
+    db: Session = Depends(get_db),
+) -> OfferStatusResponse:
+    """Move an approved offer through offered/accepted/declined/joined/revoked.
+
+    Officers may override anything, including a student's earlier response;
+    every change is written to the audit log.
+    """
+    record = (
+        db.query(PlacementRecord)
+        .options(joinedload(PlacementRecord.company))
+        .filter(PlacementRecord.id == record_id)
+        .first()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Placement record not found")
+    if record.approval_status != "approved":
+        raise HTTPException(
+            status_code=400,
+            detail="Offer status can only be set on an approved placement record",
+        )
+
+    normalised = (payload.offer_status or "").strip().lower()
+    if normalised not in OFFER_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"offer_status must be one of: {', '.join(OFFER_STATUSES)}",
+        )
+
+    kwargs: dict = {}
+    if "offer_deadline" in payload.model_fields_set:
+        kwargs["offer_deadline"] = payload.offer_deadline
+    if "joining_date" in payload.model_fields_set:
+        kwargs["joining_date"] = payload.joining_date
+    note = (
+        payload.note
+        if "note" in payload.model_fields_set
+        else record.offer_status_note
+    )
+
+    apply_offer_status(
+        db,
+        record,
+        status=normalised,
+        actor=current_user.username,
+        note=note,
+        **kwargs,
+    )
+    db.commit()
+    db.refresh(record)
+
+    logger.info(
+        "Offer %s status set to %s by %s",
+        record_id,
+        normalised,
+        current_user.username,
+    )
+    return OfferStatusResponse(
+        id=record.id,
+        company_name=record.company.name if record.company else None,
+        job_role=record.job_role,
+        package=record.package,
+        approval_status=record.approval_status,
+        offer_status=record.offer_status,
+        offer_deadline=record.offer_deadline,
+        joining_date=record.joining_date,
+        offer_status_note=record.offer_status_note,
+        offer_status_updated_at=record.offer_status_updated_at,
+        offer_status_updated_by=record.offer_status_updated_by,
+    )
+
+
 @router.get(
     "/{record_id}",
     response_model=PlacementRecordWithDetails,
@@ -226,6 +308,12 @@ def _to_with_details(record: PlacementRecord) -> PlacementRecordWithDetails:
         extraction_result_id=record.extraction_result_id,
         approved_at=record.approved_at,
         approved_by=record.approved_by,
+        offer_status=record.offer_status,
+        offer_deadline=record.offer_deadline,
+        joining_date=record.joining_date,
+        offer_status_note=record.offer_status_note,
+        offer_status_updated_at=record.offer_status_updated_at,
+        offer_status_updated_by=record.offer_status_updated_by,
         created_at=record.created_at,
         updated_at=record.updated_at,
         student_name=record.student.name if record.student else None,

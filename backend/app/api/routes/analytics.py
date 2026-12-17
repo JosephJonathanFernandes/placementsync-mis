@@ -2,6 +2,8 @@
 
 Endpoints:
     GET   /api/analytics/dashboard          - Dashboard statistics
+    GET   /api/analytics/institution        - Institution report pack
+    GET   /api/analytics/offers             - Offer lifecycle analytics
     GET   /api/analytics/trends             - Placement trends over time
     GET   /api/analytics/packages           - Package distribution
     GET   /api/analytics/companies          - Repeat hiring companies
@@ -48,6 +50,21 @@ def get_institution_report(
 ) -> dict:
     """Cohort-based placement report used for NAAC/NIRF style submissions."""
     return analytics_service.get_institution_report(db, academic_year)
+
+
+@router.get(
+    "/offers",
+    summary="Offer lifecycle analytics (placement officer only)",
+)
+def get_offer_analytics(
+    current_user: PlacementOfficerUser,
+    academic_year: str | None = Query(
+        None, description="Limit to one academic year, e.g. 2025-26"
+    ),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Offer counts by status, student acceptance/joining rates and deadlines."""
+    return analytics_service.get_offer_analytics(db, academic_year)
 
 
 @router.get(

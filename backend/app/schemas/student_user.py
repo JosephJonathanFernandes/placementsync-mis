@@ -138,6 +138,12 @@ class SubmissionOut(BaseModel):
     approval_status: str
     approved_by: str | None = None
     approved_at: datetime | None = None
+    offer_status: str = "offered"
+    offer_deadline: datetime | None = None
+    joining_date: datetime | None = None
+    offer_status_note: str | None = None
+    offer_status_updated_at: datetime | None = None
+    offer_status_updated_by: str | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -243,3 +243,47 @@ def test_phase23_migration_backfills_the_audit_chain(tmp_path):
         assert row.entry_hash == expected
         prev_hash = expected
 
+
+def test_phase24_migration_defaults_existing_records_to_offered(tmp_path):
+    """Upgrading must not leave old placement records without a lifecycle."""
+    url = f"sqlite:///{(tmp_path / 'offers.db').as_posix()}"
+    config = _config(url)
+
+    command.upgrade(config, "9d2b66ed5521")
+
+    engine = create_engine(url)
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO companies (id, name) VALUES (1, 'Acme')"))
+        connection.execute(text("INSERT INTO students (id, name) VALUES (1, 'Asha')"))
+        connection.execute(
+            text(
+                "INSERT INTO placement_records "
+                "(id, student_id, company_id, status, approval_status) "
+                "VALUES (1, 1, 1, 'Selected', 'approved')"
+            )
+        )
+    engine.dispose()
+
+    command.upgrade(config, "head")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT offer_status, offer_deadline, joining_date "
+                    "FROM placement_records WHERE id = 1"
+                )
+            ).fetchone()
+            policy_count = connection.execute(
+                text("SELECT COUNT(*) FROM placement_policies")
+            ).scalar()
+    finally:
+        engine.dispose()
+
+    assert row.offer_status == "offered"
+    assert row.offer_deadline is None
+    assert row.joining_date is None
+    # Default policy is off and is created lazily on first use.
+    assert policy_count == 0
+

@@ -204,6 +204,7 @@ Current revisions:
 |----------|--------|
 | `633bd8952f2e` | Initial schema (all tables) |
 | `9d2b66ed5521` | Phase 23: roster master fields on `students`; `prev_hash`/`entry_hash` on `audit_logs` with a backfill for existing audit rows |
+| `b7c1e4a92f30` | Phase 24: `placement_policies` singleton table; offer lifecycle columns on `placement_records` (`offer_status` defaults to `offered` for existing rows) |
 
 Notes on the Phase 23 revision:
 
@@ -216,6 +217,18 @@ Notes on the Phase 23 revision:
   invalid with an explanation rather than silently passing.
 - The `is_active` column uses `sa.true()` (renders `1` on SQLite and `true` on
   PostgreSQL); do not hand-edit it back to `text("1")`.
+
+Notes on the Phase 24 revision:
+
+- The new `offer_status` column has `server_default="offered"`, so existing
+  placement records are valid immediately after `upgrade head`; no backfill step
+  is required.
+- `placement_policies` is created empty. The singleton row is inserted lazily
+  with `one_offer_policy = false` the first time the policy is read or
+  evaluated, so an upgrade never changes existing behaviour until an officer
+  enables the policy.
+- The revision uses batch mode on SQLite (`recreate="never"` in offline SQL), so
+  `alembic upgrade head --sql` remains usable for reviewing the DDL.
 
 ### Existing databases (created before migrations existed)
 

@@ -36,6 +36,12 @@ import type {
   RosterImportResult,
   InstitutionReport,
   PublicPlacementStats,
+  PlacementPolicy,
+  PlacementPolicyUpdate,
+  PolicyCheckResult,
+  OfferAnalytics,
+  OfferStatusResponse,
+  OfferStatusUpdate,
 } from "@/types";
 
 const api: AxiosInstance = axios.create({
@@ -176,6 +182,20 @@ export const recordsService = {
     date_from?: string;
     date_to?: string;
   }) => api.get<DashboardStats>("/records/stats", { params }),
+  updateOfferStatus: (id: number, data: OfferStatusUpdate) =>
+    api.patch<OfferStatusResponse>(`/records/${id}/offer-status`, data),
+};
+
+// ---------------------------------------------------------------------------
+// Offer policy (Phase 24)
+// ---------------------------------------------------------------------------
+
+export const policyService = {
+  get: () => api.get<PlacementPolicy>("/policy"),
+  update: (data: PlacementPolicyUpdate) =>
+    api.put<PlacementPolicy>("/policy", data),
+  check: (params: { student_id: number; package?: string; exclude_record_id?: number }) =>
+    api.get<PolicyCheckResult>("/policy/check", { params }),
 };
 
 // ---------------------------------------------------------------------------
@@ -453,6 +473,11 @@ export const studentService = {
   submissions: () => studentApi.get<Submission[]>("/student/submissions"),
   officialRecords: () =>
     studentApi.get<Submission[]>("/student/official-records"),
+  respondToOffer: (
+    recordId: number,
+    data: { offer_status: "accepted" | "declined"; note?: string },
+  ) =>
+    studentApi.post<Submission>(`/student/offers/${recordId}/respond`, data),
 
   offerLetters: () => studentApi.get<OfferLetter[]>("/student/offer-letters"),
   uploadOfferLetter: (companyName: string, file: File) => {
@@ -516,8 +541,10 @@ export const verificationService = {
       "/verification/submissions",
       { params: { approval_status: status } },
     ),
-  approveSubmission: (id: number) =>
-    api.post<{ message: string }>(`/verification/submissions/${id}/approve`),
+  approveSubmission: (id: number, override = false, reason?: string) =>
+    api.post<{ message: string }>(`/verification/submissions/${id}/approve`, null, {
+      params: override ? { override: true, reason } : {},
+    }),
   rejectSubmission: (id: number, reason?: string) =>
     api.post<{ message: string }>(`/verification/submissions/${id}/reject`, null, {
       params: { reason },
@@ -578,6 +605,10 @@ export const analyticsService = {
     }>("/analytics/funnel"),
   institution: (academicYear?: string) =>
     api.get<InstitutionReport>("/analytics/institution", {
+      params: academicYear ? { academic_year: academicYear } : {},
+    }),
+  offers: (academicYear?: string) =>
+    api.get<OfferAnalytics>("/analytics/offers", {
       params: academicYear ? { academic_year: academicYear } : {},
     }),
 };

@@ -66,6 +66,10 @@ class PlacementHistoryItem(BaseModel):
     status: str
     approval_status: str
     approved_by: Optional[str] = None
+    offer_status: str = "offered"
+    offer_deadline: Optional[datetime] = None
+    joining_date: Optional[datetime] = None
+    offer_status_note: Optional[str] = None
     created_at: datetime
 
 

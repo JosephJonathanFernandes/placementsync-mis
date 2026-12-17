@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Panel } from "@/components/Panel";
+import { OfferStatusBadge } from "@/components/OfferStatusBadge";
 import { studentsService } from "@/services/api";
 import type {
   RosterImportResult,
@@ -814,6 +815,7 @@ export function Students() {
                             <th>Package</th>
                             <th>Status</th>
                             <th>Approval</th>
+                            <th>Offer</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100">
@@ -835,6 +837,20 @@ export function Students() {
                                 >
                                   {placement.approval_status}
                                 </span>
+                              </td>
+                              <td>
+                                {placement.approval_status === "approved" ? (
+                                  <div>
+                                    <OfferStatusBadge status={placement.offer_status} />
+                                    {placement.offer_deadline && (
+                                      <p className="mt-1 text-[11px] text-gray-500">
+                                        by {new Date(placement.offer_deadline).toLocaleDateString()}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-gray-400">—</span>
+                                )}
                               </td>
                             </tr>
                           ))}

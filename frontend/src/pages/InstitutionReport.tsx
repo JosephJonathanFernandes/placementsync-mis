@@ -14,9 +14,12 @@ import {
   Award,
   Briefcase,
   Building2,
+  CheckCircle2,
+  Clock3,
   Download,
   ExternalLink,
   GraduationCap,
+  Handshake,
   Landmark,
   Loader2,
   RefreshCw,
@@ -25,6 +28,7 @@ import {
   TrendingUp,
   Users,
   Wallet,
+  XCircle,
 } from "lucide-react";
 import { Panel } from "@/components/Panel";
 import { analyticsService, reportsService } from "@/services/api";
@@ -253,6 +257,103 @@ export function InstitutionReport() {
               );
             })}
           </div>
+
+          <Panel className="mb-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-semibold">
+                <Handshake className="h-4 w-4 text-indigo-600" /> Offer outcomes
+              </h2>
+              <span className="text-xs text-gray-500">
+                Based on approved offers in this scope · a student who accepted or joined is
+                counted once in the rates
+              </span>
+            </div>
+            {(() => {
+              const lifecycle = report.offer_lifecycle;
+              const statuses = [
+                {
+                  label: "Offered",
+                  value: lifecycle.by_status.offered,
+                  tone: "border-amber-200 bg-amber-50 text-amber-700",
+                  icon: Clock3,
+                },
+                {
+                  label: "Accepted",
+                  value: lifecycle.by_status.accepted,
+                  tone: "border-sky-200 bg-sky-50 text-sky-700",
+                  icon: CheckCircle2,
+                },
+                {
+                  label: "Declined",
+                  value: lifecycle.by_status.declined,
+                  tone: "border-red-200 bg-red-50 text-red-700",
+                  icon: XCircle,
+                },
+                {
+                  label: "Joined",
+                  value: lifecycle.by_status.joined,
+                  tone: "border-emerald-200 bg-emerald-50 text-emerald-700",
+                  icon: Handshake,
+                },
+                {
+                  label: "Revoked",
+                  value: lifecycle.by_status.revoked,
+                  tone: "border-gray-200 bg-gray-100 text-gray-600",
+                  icon: XCircle,
+                },
+              ];
+              return (
+                <>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    {statuses.map((status) => {
+                      const Icon = status.icon;
+                      return (
+                        <div
+                          key={status.label}
+                          className={`rounded-lg border px-4 py-3 ${status.tone}`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold uppercase tracking-wide">
+                              {status.label}
+                            </span>
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <p className="mt-1 text-2xl font-bold">{status.value}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                      <p className="text-xs uppercase tracking-wide text-gray-500">
+                        Students with offers
+                      </p>
+                      <p className="mt-1 text-xl font-bold">{lifecycle.students_with_offers}</p>
+                      <p className="text-xs text-gray-500">
+                        {lifecycle.students_accepted} accepted · {lifecycle.students_joined} joined
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                      <p className="text-xs uppercase tracking-wide text-gray-500">
+                        Acceptance rate
+                      </p>
+                      <p className="mt-1 text-xl font-bold">{lifecycle.acceptance_rate}%</p>
+                      <p className="text-xs text-gray-500">
+                        students accepted or joined ÷ students with offers
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                      <p className="text-xs uppercase tracking-wide text-gray-500">Joining rate</p>
+                      <p className="mt-1 text-xl font-bold">{lifecycle.joining_rate}%</p>
+                      <p className="text-xs text-gray-500">
+                        students joined ÷ students with offers
+                      </p>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </Panel>
 
           <div className="mb-6 grid gap-4 lg:grid-cols-2">
             <Panel>

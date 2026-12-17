@@ -41,6 +41,7 @@ _TABLES = [
     "government_job_tracking",
     "student_users",
     "audit_logs",
+    "placement_policies",
     "placement_records",
     "extraction_results",
     "emails",

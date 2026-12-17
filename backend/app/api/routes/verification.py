@@ -31,6 +31,7 @@ from app.core.logging import logger
 from app.models.audit_log import AuditLog
 from app.models.placement_record import PlacementRecord
 from app.models.student_user import OfferLetter, StudentUser
+from app.services.offer_policy import evaluate_offer
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 
@@ -49,6 +50,12 @@ def _submission_payload(record: PlacementRecord) -> dict[str, Any]:
         "selection_date": record.selection_date,
         "status": record.status,
         "approval_status": record.approval_status,
+        "offer_status": record.offer_status,
+        "offer_deadline": record.offer_deadline,
+        "joining_date": record.joining_date,
+        "offer_status_note": record.offer_status_note,
+        "offer_status_updated_at": record.offer_status_updated_at,
+        "offer_status_updated_by": record.offer_status_updated_by,
         "created_at": record.created_at,
     }
 
@@ -102,6 +109,10 @@ def list_submissions(
 def approve_submission(
     current_user: PlacementOfficerUser,
     record_id: int,
+    override: bool = Query(
+        False, description="Approve despite the one-offer policy (reason required)"
+    ),
+    reason: str | None = Query(None, description="Why the policy was overridden"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     record = db.query(PlacementRecord).filter(PlacementRecord.id == record_id).first()
@@ -113,22 +124,50 @@ def approve_submission(
             detail=f"Submission is already {record.approval_status}",
         )
 
+    # The policy is re-checked at approval time: an officer may have enabled it
+    # after the student submitted, or the student's other offers may have been
+    # approved in the meantime.
+    decision = evaluate_offer(
+        db,
+        record.student_id,
+        record.package,
+        exclude_record_id=record.id,
+    )
+    policy_blocked = not decision["allowed"]
+    if policy_blocked:
+        if not override:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"One-offer policy: {decision['reason']} "
+                    "Re-submit with override=true and a reason to approve anyway."
+                ),
+            )
+        if not (reason or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail="A reason is required when overriding the one-offer policy",
+            )
+
     record.approval_status = "approved"
     record.approved_at = datetime.now(timezone.utc)
     record.approved_by = current_user.username
     record.approved_by_user_id = current_user.id
 
+    audit_values: dict[str, Any] = {
+        "placement_record_id": record.id,
+        "source": "student_portal",
+        "company": record.company.name if record.company else None,
+    }
+    if policy_blocked:
+        audit_values["policy_override"] = True
+        audit_values["policy_override_reason"] = (reason or "").strip()
+        audit_values["policy_reason"] = decision["reason"]
     db.add(
         AuditLog(
             table_name="placement_records",
             action="approve",
-            new_values=json.dumps(
-                {
-                    "placement_record_id": record.id,
-                    "source": "student_portal",
-                    "company": record.company.name if record.company else None,
-                }
-            ),
+            new_values=json.dumps(audit_values),
             changed_by=current_user.username,
         )
     )

@@ -29,6 +29,7 @@ from app.api.routes import (
     extraction,
     gmail,
     notifications,
+    policy,
     public,
     records,
     reports,
@@ -92,6 +93,7 @@ app = FastAPI(
     * **Student Roster**: CSV/XLSX import with dry-run preview, master data and placement history
     * **Institution Reports**: NAAC/NIRF-style cohort report, PDF export and public aggregate stats
     * **Tamper-evident Audit**: SHA-256 hash chain over every audit entry with `/api/audit/verify`
+    * **Offer Lifecycle**: one-offer / dream-offer policy, student accept/decline, offer analytics
 
     ## Authentication
 
@@ -106,7 +108,7 @@ app = FastAPI(
 
     Open an issue on GitHub for bugs or feature requests.
     """,
-    version="1.0.0-phase23",
+    version="1.0.0-phase24",
     contact={
         "name": "PlacementSync Support",
         "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/issues",
@@ -125,6 +127,7 @@ app = FastAPI(
         {"name": "emails", "description": "Email upload and management"},
         {"name": "extraction", "description": "Information extraction and human review workflow"},
         {"name": "records", "description": "Placement records and dashboard statistics"},
+        {"name": "policy", "description": "One-offer and dream-offer placement policy"},
         {"name": "excel", "description": "Excel placement register export"},
         {"name": "gmail", "description": "Gmail OAuth and email fetching"},
         {"name": "scheduler", "description": "Automatic email polling scheduler"},
@@ -156,6 +159,7 @@ app.include_router(backup.router)
 app.include_router(emails.router)
 app.include_router(extraction.router)
 app.include_router(records.router)
+app.include_router(policy.router)
 app.include_router(excel.router)
 app.include_router(gmail.router)
 app.include_router(scheduler.router)
@@ -237,7 +241,7 @@ def custom_openapi():
         return app.openapi_schema
     openapi_schema = get_openapi(
         title="PlacementSync",
-        version="1.0.0-phase23",
+        version="1.0.0-phase24",
         description=app.description,
         routes=app.routes,
         servers=app.servers,

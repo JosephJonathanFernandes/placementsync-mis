@@ -20,6 +20,12 @@ from app.schemas.extraction_result import (  # noqa: F401
     ExtractionResultWithEmail,
     ExtractedStudent,
 )
+from app.schemas.offer import (  # noqa: F401
+    OfferStatusResponse,
+    OfferStatusUpdate,
+    PlacementPolicyOut,
+    PlacementPolicyUpdate,
+)
 from app.schemas.placement_record import (  # noqa: F401
     PlacementRecordCreate,
     PlacementRecordOut,
@@ -138,6 +144,8 @@ __all__ = [
     "HigherStudiesTrackingCreate",
     "HigherStudiesTrackingOut",
     "LoginRequest",
+    "OfferStatusResponse",
+    "OfferStatusUpdate",
     "PlacementHistoryItem",
     "PlacementDriveBase",
     "PlacementDriveCreate",
@@ -147,6 +155,8 @@ __all__ = [
     "PlacementRecordOut",
     "PlacementRecordUpdate",
     "PlacementRecordWithDetails",
+    "PlacementPolicyOut",
+    "PlacementPolicyUpdate",
     "SMSTemplateBase",
     "SMSTemplateCreate",
     "SMSTemplateOut",

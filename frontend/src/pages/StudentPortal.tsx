@@ -13,6 +13,7 @@ import {
   Send,
   XCircle,
 } from "lucide-react";
+import { OfferStatusBadge } from "@/components/OfferStatusBadge";
 import { driveService, getStudentToken, removeStudentSession, studentService } from "@/services/api";
 import type {
   Drive,
@@ -155,7 +156,12 @@ export function StudentPortal() {
       </nav>
 
       {tab === "overview" && dashboard && (
-        <Overview dashboard={dashboard} official={official} submissions={submissions} />
+        <Overview
+          dashboard={dashboard}
+          official={official}
+          submissions={submissions}
+          onChanged={refresh}
+        />
       )}
       {tab === "submit" && (
         <SubmitForm verified={Boolean(profile?.is_verified)} onDone={refresh} />
@@ -218,10 +224,12 @@ function Overview({
   dashboard,
   official,
   submissions,
+  onChanged,
 }: {
   dashboard: StudentDashboard;
   official: Submission[];
   submissions: Submission[];
+  onChanged: () => void;
 }) {
   const cards = [
     { label: "Official placements", value: dashboard.stats.official_placements },
@@ -253,37 +261,12 @@ function Overview({
       )}
 
       <section className="panel p-5">
-        <h2 className="mb-3 font-semibold">Confirmed by the placement office</h2>
-        {official.length === 0 ? (
-          <p className="text-sm text-gray-500">
-            No confirmed placements yet. When the office approves a submission it appears here.
-          </p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Company</th>
-                <th>Role</th>
-                <th>Package</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {official.map((record) => (
-                <tr key={record.id}>
-                  <td className="font-medium">{record.company_name}</td>
-                  <td>{record.job_role ?? "—"}</td>
-                  <td>{record.package ?? "—"}</td>
-                  <td>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                      <CheckCircle2 className="h-3 w-3" /> {record.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+        <h2 className="mb-1 font-semibold">Confirmed by the placement office</h2>
+        <p className="mb-3 text-xs text-gray-500">
+          Accept or decline each offer here. Your decision is shared with the placement office and
+          recorded in the audit log.
+        </p>
+        <ConfirmedOffers official={official} onChanged={onChanged} />
       </section>
 
       <section className="panel p-5">
@@ -307,6 +290,145 @@ function Overview({
           </ul>
         )}
       </section>
+    </div>
+  );
+}
+
+function ConfirmedOffers({
+  official,
+  onChanged,
+}: {
+  official: Submission[];
+  onChanged: () => void;
+}) {
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  const respond = async (record: Submission, decision: "accepted" | "declined") => {
+    setPendingId(record.id);
+    setMessage(null);
+    try {
+      await studentService.respondToOffer(record.id, { offer_status: decision });
+      setMessage({
+        kind: "ok",
+        text:
+          decision === "accepted"
+            ? `You accepted the ${record.company_name} offer.`
+            : `You declined the ${record.company_name} offer.`,
+      });
+      onChanged();
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      setMessage({
+        kind: "error",
+        text:
+          typeof detail === "string"
+            ? detail
+            : "Could not record your response. Please try again.",
+      });
+    } finally {
+      setPendingId(null);
+    }
+  };
+
+  if (official.length === 0) {
+    return (
+      <p className="text-sm text-gray-500">
+        No confirmed placements yet. When the office approves a submission it appears here.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {message && (
+        <div
+          className={`rounded-md px-3 py-2 text-sm ${
+            message.kind === "ok"
+              ? "bg-emerald-50 text-emerald-700"
+              : "bg-red-50 text-red-700"
+          }`}
+        >
+          {message.text}
+        </div>
+      )}
+
+      <div className="overflow-x-auto">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Company</th>
+              <th>Role</th>
+              <th>Package</th>
+              <th>Offer status</th>
+              <th>Deadline</th>
+              <th>Joining</th>
+              <th>Your response</th>
+            </tr>
+          </thead>
+          <tbody>
+            {official.map((record) => {
+              const busy = pendingId === record.id;
+              const finalised =
+                record.offer_status === "joined" || record.offer_status === "revoked";
+              return (
+                <tr key={record.id}>
+                  <td className="font-medium">{record.company_name}</td>
+                  <td>{record.job_role ?? "—"}</td>
+                  <td>{record.package ?? "—"}</td>
+                  <td>
+                    <OfferStatusBadge status={record.offer_status} />
+                    {record.offer_status_note && (
+                      <p className="mt-1 max-w-[16rem] text-[11px] text-gray-500">
+                        {record.offer_status_note}
+                      </p>
+                    )}
+                  </td>
+                  <td className="text-sm">
+                    {record.offer_deadline
+                      ? new Date(record.offer_deadline).toLocaleDateString()
+                      : "—"}
+                  </td>
+                  <td className="text-sm">
+                    {record.joining_date
+                      ? new Date(record.joining_date).toLocaleDateString()
+                      : "—"}
+                  </td>
+                  <td>
+                    {finalised ? (
+                      <span className="text-xs text-gray-500">Finalised by the office</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          className="btn-primary px-2.5 py-1 text-xs"
+                          disabled={busy || record.offer_status === "accepted"}
+                          onClick={() => respond(record, "accepted")}
+                        >
+                          {busy ? (
+                            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="mr-1 h-3 w-3" />
+                          )}
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-outline px-2.5 py-1 text-xs"
+                          disabled={busy || record.offer_status === "declined"}
+                          onClick={() => respond(record, "declined")}
+                        >
+                          <XCircle className="mr-1 h-3 w-3" /> Decline
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   CalendarDays,
   BarChart3,
   GraduationCap,
+  Handshake,
   Landmark,
 } from "lucide-react";
 import { clsx } from "clsx";
@@ -31,6 +32,7 @@ const NAV = [
   { name: "Verification", href: "/verification", icon: ShieldCheck },
   { name: "Students", href: "/students", icon: GraduationCap },
   { name: "Placement Register", href: "/register", icon: Table },
+  { name: "Offers & Policy", href: "/offers", icon: Handshake },
   { name: "Drives", href: "/drives", icon: CalendarDays },
   { name: "Analytics", href: "/analytics", icon: BarChart3 },
   { name: "Institution Report", href: "/institution", icon: Landmark },

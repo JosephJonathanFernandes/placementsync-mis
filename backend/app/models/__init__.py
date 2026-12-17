@@ -6,6 +6,7 @@ from app.models.company import Company  # noqa: F401
 from app.models.email import Email  # noqa: F401
 from app.models.extraction_result import ExtractionResult  # noqa: F401
 from app.models.gmail_credentials import GmailCredential  # noqa: F401
+from app.models.placement_policy import PlacementPolicy  # noqa: F401
 from app.models.placement_record import PlacementRecord  # noqa: F401
 from app.models.student import Student  # noqa: F401
 from app.models.communication import CommunicationLog, EmailTemplate, SMSTemplate, WhatsAppTemplate  # noqa: F401
@@ -25,6 +26,7 @@ __all__ = [
     "Student",
     "Company",
     "PlacementRecord",
+    "PlacementPolicy",
     "Email",
     "ExtractionResult",
     "GmailCredential",

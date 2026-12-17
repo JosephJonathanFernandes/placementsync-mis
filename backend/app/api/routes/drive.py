@@ -41,6 +41,9 @@ from app.schemas.drive import (
     PlacementDriveOut,
     PlacementDriveUpdate,
 )
+from app.services.analytics_service import parse_package
+from app.services.offer_policy import evaluate_offer
+from app.services.student_link import find_register_student
 
 router = APIRouter(prefix="/api/drives", tags=["drives"])
 
@@ -252,6 +255,19 @@ def apply_to_drive(
     problem = _check_eligibility(drive, current_user)
     if problem:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
+
+    # Applying to a drive is an application, not an offer, but a student under
+    # the one-offer policy should not chase a drive whose package would not be
+    # allowed anyway. The check only runs when the drive's package is readable.
+    register_student = find_register_student(db, current_user)
+    drive_package = drive.package_max or drive.package_min
+    if register_student is not None and parse_package(drive_package) is not None:
+        decision = evaluate_offer(db, register_student.id, drive_package)
+        if not decision["allowed"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"One-offer policy: {decision['reason']}",
+            )
 
     existing = (
         db.query(DriveApplication)

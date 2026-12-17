@@ -299,6 +299,7 @@ Phase 21 test files:
 | `test_postgres_dialect.py` | DDL compiles for PostgreSQL; analytics, funnel and drive ordering run against a real Postgres when `TEST_DATABASE_URL` is set |
 | `test_migrations.py` | Migration round-trip (up/down/up), offline SQL, drift guard against the models, legacy-database stamping, missing-column diagnosis, Phase 23 audit backfill |
 | `test_roster.py` | Template download, dry-run rollback, CSV/XLSX import, upsert + blank-cell preservation, validation errors, search/filters/pagination, role checks, detail + placement history, officer edits with audit |
+| `test_offers.py` | Offer lifecycle statuses, policy defaults/permissions, submission/drive/approval enforcement, audited override, student accept/decline ownership, policy preview, offer analytics, institution/public lifecycle and PDF |
 | `test_institution_report.py` | Cohort metrics (all years and year-filtered), branch/recruiter tables, package bands, other outcomes, public aggregate whitelist, empty-database safety, PDF export, officer-only analytics |
 | `test_audit_chain.py` | Genesis link, sequential chaining, multi-entry commit chaining, tamper/delete/raw-insert detection, auth requirement |
 
@@ -611,7 +612,105 @@ would break when the model module changes.
 | Public stats | `/stats` | Unauthenticated standalone layout; uses its own axios client with no auth interceptor or 401 redirect, so a stale staff token cannot bounce a visitor to login |
 | Audit Log | `/audit` | Chain integrity panel (auto-runs on open, re-run button, head hash copy) and entry hash column |
 
-## Limitations (after Phase 23)
+## Phase 24 — Offer lifecycle, one-offer policy, offer analytics
+
+### Data model
+
+- **`placement_records` offer fields** — `offer_status` (string, server default
+  `offered`), `offer_deadline`, `joining_date`, `offer_status_note`,
+  `offer_status_updated_at`, `offer_status_updated_by`. `approval_status` keeps
+  its meaning (is the record in the official register); `offer_status` is the
+  post-approval lifecycle: `offered | accepted | declined | joined | revoked`.
+  Every existing approved record becomes `offered` through the migration server
+  default, so no backfill script is needed and no existing workflow changes.
+- **`placement_policies`** — a singleton row (`id = 1`) with
+  `one_offer_policy` (default **false**), `dream_offer_threshold`,
+  `dream_offer_delta`, `policy_note` and `updated_by`. Storing the rule in the
+  database versions it with the rest of the schema and lets an officer turn it
+  on from the UI; the row is created lazily by `get_or_create_policy()` so an
+  untouched installation has no policy row at all.
+- Migration `b7c1e4a92f30` creates both and is covered by
+  `test_phase24_migration_defaults_existing_records_to_offered`.
+
+### Policy evaluation (`app/services/offer_policy.py`)
+
+- Only **approved** records with an active status (`offered`, `accepted`,
+  `joined`) count. Pending submissions are proposals, not offers; `declined`
+  and `revoked` offers do not block a replacement.
+- Decision order when `one_offer_policy` is on and the student has active
+  offers: a new package at or above `dream_offer_threshold` is allowed; otherwise
+  a package at least `dream_offer_delta` above the student's best active package
+  is allowed; otherwise blocked. A package that cannot be parsed via
+  `parse_package` is blocked when an active offer exists because neither
+  exception can be evaluated.
+- `evaluate_offer()` returns the decision plus the active offers, best current
+  package and policy snapshot so the UI (and `/api/policy/check`) can explain
+  exactly why an offer was blocked.
+- Enforcement points:
+  1. `POST /api/student/submissions` — a blocked submission is rejected with 400
+     before a pending record is created.
+  2. `POST /api/drives/{id}/apply` — checked only when the drive has a parseable
+     `package_max`/`package_min` and the portal account maps to a register
+     student (`student_link.find_register_student`, registration number
+     normalised for case/punctuation; moved out of `student_portal` so drive and
+     offer logic share one rule).
+  3. `POST /api/verification/submissions/{id}/approve` — re-checked because the
+     policy may have been switched on or other offers approved after the
+     student submitted. A block returns 409 asking for `override=true` and a
+     reason; override without a reason is 400, and the approve audit row records
+     `policy_override`, `policy_override_reason` and `policy_reason`.
+- `GET /api/policy` is available to any signed-in user; `PUT /api/policy` is
+  officer-only and writes an audit entry (`placement_policies`, action
+  `update`). A negative threshold/delta is rejected by Pydantic.
+
+### Offer status changes
+
+`apply_offer_status()` centralises the field updates plus the audit entry:
+
+- Officer `PATCH /api/records/{id}/offer-status` sets any of the five statuses on
+  an approved record and can update or clear `offer_deadline`/`joining_date`.
+  Partial payloads leave omitted fields untouched (`model_fields_set`),
+  including the note.
+- Student `POST /api/student/offers/{id}/respond` accepts only `accepted` or
+  `declined`, only on the student's own approved record (resolved by
+  registration number), otherwise 404; it writes `student_offer_response`.
+- `apply_offer_status` stamps `offer_status_updated_at/by` (actor username for
+  officers, email for students) and stores old/new values.
+
+### Offer analytics (`analytics_service.get_offer_analytics`)
+
+`GET /api/analytics/offers` (officer-only, optional `academic_year`) returns:
+
+- `total_offers`, `offers_by_status` and `students_with_offers`/`accepted`/
+  `joined` plus `acceptance_rate` and `joining_rate`. Rates are **student-based**
+  (a student with an accepted and a declined offer counts once in the numerator
+  and once in the denominator), and accepted includes joined.
+- `by_branch` and `by_company` with per-status counts, accepted/joined students
+  and acceptance rate.
+- `upcoming_deadlines` — active offers with a future deadline, soonest first,
+  capped at 20, with `days_left`.
+
+The same `_offer_lifecycle()` aggregate is added to the institution report
+(`offer_lifecycle`) and whitelisted for public stats. The institution PDF gains
+an **Offer Outcomes** section. Pending submissions never appear in any of these
+numbers.
+
+### Frontend additions (Phase 24)
+
+| Page | Route | Notes |
+|------|-------|-------|
+| Offers & Policy | `/offers` | Policy form (enforce toggle, threshold, delta, note) with audit hint, KPI cards, status breakdown, upcoming deadlines, branch/company tables, searchable offer register with inline status select and per-offer details/date/note editor |
+| Placement Register | `/register` | Offer status badge column |
+| Students | `/students` | Offer status badge and deadline in placement history |
+| Student portal | `/student` | Confirmed offers show status, deadline, joining date and note, with Accept / Decline buttons (finalised `joined`/`revoked` offers are read-only) |
+| Institution Report | `/institution` | Offer outcomes panel (status counts, students with offers, acceptance/joining rates) |
+| Public stats | `/stats` | Aggregate offer outcomes panel, counts and rates only |
+
+`OfferStatusBadge` centralises labels, colours and status ordering. The student
+portal refreshes all data after a response so the dashboard counts update
+without a reload.
+
+## Limitations (after Phase 24)
 
 - Student matching is by name (+ registration number when present); two
   different students with identical names are treated as one. Portal
@@ -652,6 +751,20 @@ would break when the model module changes.
   college wants recruiter names public is a policy decision for the operator.
 - Roster import is synchronous and capped at 5 MB; very large files are not
   queued in the background.
+- The one-offer policy applies to *new* offers only; turning it on does not
+  revoke offers a student already holds. Enabling it can block a pending
+  submission whose package would not qualify, and approval re-checks it, but
+  existing active offers remain until an officer changes their offer status.
+- Package comparisons use the numeric value from `parse_package`; non-numeric
+  packages ("Not disclosed", "Negotiable") cannot qualify for the dream-offer
+  exception and are blocked when enforcement is on and an active offer exists.
+- Offer analytics are student-based for rates (one count per student) while
+  status counts are per offer, so a student with several offers may be counted
+  in more than one status bucket. Deadline timestamps are stored in UTC and
+  displayed in local time; "days left" is whole days computed server-side.
+- The student portal can accept or decline any approved offer even after a
+  previous response, but cannot set `joined` or `revoked`; those remain
+  officer-only so the register reflects verified joining.
 
 
 

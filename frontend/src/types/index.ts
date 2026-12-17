@@ -53,6 +53,8 @@ export interface ApprovalAction {
   notes?: string;
 }
 
+export type OfferStatus = "offered" | "accepted" | "declined" | "joined" | "revoked";
+
 export interface PlacementRecordWithDetails {
   id: number;
   student_id: number;
@@ -66,12 +68,129 @@ export interface PlacementRecordWithDetails {
   extraction_result_id: number | null;
   approved_at: string | null;
   approved_by: string | null;
+  offer_status: OfferStatus;
+  offer_deadline: string | null;
+  joining_date: string | null;
+  offer_status_note: string | null;
+  offer_status_updated_at: string | null;
+  offer_status_updated_by: string | null;
   created_at: string;
   updated_at: string;
   student_name: string | null;
   student_registration_number: string | null;
   student_branch: string | null;
   company_name: string | null;
+}
+
+export interface PlacementPolicy {
+  one_offer_policy: boolean;
+  dream_offer_threshold: number | null;
+  dream_offer_delta: number | null;
+  policy_note: string | null;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
+export interface PlacementPolicyUpdate {
+  one_offer_policy?: boolean;
+  dream_offer_threshold?: number | null;
+  dream_offer_delta?: number | null;
+  policy_note?: string | null;
+}
+
+export interface PolicyCheckResult {
+  allowed: boolean;
+  reason: string;
+  new_package: number | null;
+  best_current_package: number | null;
+  active_offer_count: number;
+  active_offers: Array<{
+    id: number;
+    company_name: string | null;
+    job_role: string | null;
+    package: string | null;
+    offer_status: OfferStatus;
+    offer_deadline: string | null;
+    joining_date: string | null;
+  }>;
+  policy: {
+    one_offer_policy: boolean;
+    dream_offer_threshold: number | null;
+    dream_offer_delta: number | null;
+    policy_note: string | null;
+  };
+}
+
+export interface OfferStatusResponse {
+  id: number;
+  company_name: string | null;
+  job_role: string | null;
+  package: string | null;
+  approval_status: string;
+  offer_status: OfferStatus;
+  offer_deadline: string | null;
+  joining_date: string | null;
+  offer_status_note: string | null;
+  offer_status_updated_at: string | null;
+  offer_status_updated_by: string | null;
+}
+
+export interface OfferStatusUpdate {
+  offer_status: OfferStatus | "accepted" | "declined";
+  note?: string | null;
+  offer_deadline?: string | null;
+  joining_date?: string | null;
+}
+
+export interface OfferStatusCounts {
+  offered: number;
+  accepted: number;
+  declined: number;
+  joined: number;
+  revoked: number;
+}
+
+export interface OfferLifecycle {
+  total_offers: number;
+  by_status: OfferStatusCounts;
+  students_with_offers: number;
+  students_accepted: number;
+  students_joined: number;
+  acceptance_rate: number;
+  joining_rate: number;
+}
+
+export interface OfferBreakdownRow {
+  branch?: string;
+  company?: string;
+  offers: number;
+  by_status: OfferStatusCounts;
+  students_accepted: number;
+  students_joined: number;
+  acceptance_rate: number;
+}
+
+export interface OfferDeadlineRow {
+  id: number;
+  company_name: string | null;
+  student_name: string | null;
+  registration_number: string | null;
+  job_role: string | null;
+  package: string | null;
+  offer_status: OfferStatus;
+  offer_deadline: string;
+  days_left: number;
+}
+
+export interface OfferAnalytics extends OfferLifecycle {
+  academic_year: string | null;
+  scope: string;
+  generated_at: string;
+  available_academic_years: string[];
+  offers_by_status: OfferStatusCounts;
+  by_branch: Array<OfferBreakdownRow & { branch: string }>;
+  by_company: Array<OfferBreakdownRow & { company: string }>;
+  upcoming_deadlines: OfferDeadlineRow[];
 }
 
 export interface DashboardStats {
@@ -251,6 +370,12 @@ export interface Submission {
   approval_status: "pending" | "approved" | "rejected";
   approved_by: string | null;
   approved_at: string | null;
+  offer_status: OfferStatus;
+  offer_deadline: string | null;
+  joining_date: string | null;
+  offer_status_note: string | null;
+  offer_status_updated_at: string | null;
+  offer_status_updated_by: string | null;
   created_at: string;
 }
 
@@ -368,6 +493,10 @@ export interface PlacementHistoryItem {
   status: string;
   approval_status: string;
   approved_by: string | null;
+  offer_status: OfferStatus;
+  offer_deadline: string | null;
+  joining_date: string | null;
+  offer_status_note: string | null;
   created_at: string;
 }
 
@@ -457,6 +586,7 @@ interface PlacementReportBase {
   package_distribution: Record<string, number>;
   branch_stats: BranchReportRow[];
   top_recruiters: RecruiterReportRow[];
+  offer_lifecycle: OfferLifecycle;
   outcomes: InstitutionOutcomes;
 }
 

@@ -505,6 +505,10 @@ class RosterService:
                 "status": record.status,
                 "approval_status": record.approval_status,
                 "approved_by": record.approved_by,
+                "offer_status": record.offer_status,
+                "offer_deadline": record.offer_deadline,
+                "joining_date": record.joining_date,
+                "offer_status_note": record.offer_status_note,
                 "created_at": record.created_at,
             }
             for record in records

@@ -1,6 +1,6 @@
 """Placement record model linking a student to a company."""
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -41,6 +41,26 @@ class PlacementRecord(Base, TimestampMixin):
     approved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     approved_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    # Offer lifecycle (Phase 24). ``approval_status`` says whether the record is
+    # in the official register; ``offer_status`` says what the student did with
+    # the offer afterwards.
+    offer_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="offered", server_default="offered"
+    )  # offered | accepted | declined | joined | revoked
+    offer_deadline: Mapped[str | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    joining_date: Mapped[str | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    offer_status_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    offer_status_updated_at: Mapped[str | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    offer_status_updated_by: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
     )
 
     student: Mapped["Student"] = relationship("Student", back_populates="placement_records")

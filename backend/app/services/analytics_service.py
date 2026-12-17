@@ -31,6 +31,72 @@ APPROVED = "approved"
 
 PACKAGE_BANDS = ["0-6 LPA", "6-10 LPA", "10-15 LPA", "15-20 LPA", "20+ LPA"]
 
+OFFER_STATUSES = ["offered", "accepted", "declined", "joined", "revoked"]
+ACTIVE_OFFER_STATUSES = {"offered", "accepted", "joined"}
+ACCEPTED_OFFER_STATUSES = {"accepted", "joined"}
+
+
+def offer_status_of(record: PlacementRecord) -> str:
+    status = (getattr(record, "offer_status", None) or "offered").strip().lower()
+    return status if status in OFFER_STATUSES else "offered"
+
+
+def _offer_lifecycle(records: list[PlacementRecord]) -> dict[str, Any]:
+    """Aggregate offer outcomes for a scoped set of approved records."""
+    counts = {status: 0 for status in OFFER_STATUSES}
+    for record in records:
+        counts[offer_status_of(record)] += 1
+
+    student_ids = {record.student_id for record in records}
+    accepted_ids = {
+        record.student_id
+        for record in records
+        if offer_status_of(record) in ACCEPTED_OFFER_STATUSES
+    }
+    joined_ids = {
+        record.student_id
+        for record in records
+        if offer_status_of(record) == "joined"
+    }
+    return {
+        "total_offers": len(records),
+        "by_status": counts,
+        "students_with_offers": len(student_ids),
+        "students_accepted": len(accepted_ids),
+        "students_joined": len(joined_ids),
+        "acceptance_rate": (
+            round(len(accepted_ids) / len(student_ids) * 100, 2)
+            if student_ids
+            else 0.0
+        ),
+        "joining_rate": (
+            round(len(joined_ids) / len(student_ids) * 100, 2)
+            if student_ids
+            else 0.0
+        ),
+    }
+
+
+def _scoped_records(db, academic_year: str | None) -> list[PlacementRecord]:
+    if not academic_year:
+        return _approved_records(db)
+    student_ids = [
+        sid
+        for (sid,) in db.query(Student.id)
+        .filter(Student.academic_year == academic_year)
+        .all()
+    ]
+    if not student_ids:
+        return []
+    return (
+        db.query(PlacementRecord)
+        .filter(
+            PlacementRecord.approval_status == APPROVED,
+            PlacementRecord.student_id.in_(student_ids),
+        )
+        .all()
+    )
+
 
 def package_band(value: float) -> str:
     """Map a numeric package to the histogram band used across the UI."""
@@ -232,6 +298,122 @@ class AnalyticsService:
                 "approved": submission_counts.get(APPROVED, 0),
                 "rejected": submission_counts.get("rejected", 0),
             },
+        }
+
+    @staticmethod
+    def get_offer_analytics(
+        db, academic_year: str | None = None
+    ) -> dict[str, Any]:
+        """Offer lifecycle analytics: status counts, student rates and breakdowns.
+
+        Rates are student-based: a student who accepted one offer and declined
+        another counts once in the numerator. Only approved register records are
+        included, so pending submissions never appear as offers.
+        """
+        records = _scoped_records(db, academic_year)
+        lifecycle = _offer_lifecycle(records)
+        now = datetime.now(timezone.utc)
+
+        def _breakdown(name_key: str, key_fn) -> list[dict[str, Any]]:
+            groups: dict[str, list[PlacementRecord]] = defaultdict(list)
+            for record in records:
+                groups[key_fn(record)].append(record)
+            rows: list[dict[str, Any]] = []
+            for name, group in groups.items():
+                student_ids = {record.student_id for record in group}
+                counts = {status: 0 for status in OFFER_STATUSES}
+                for record in group:
+                    counts[offer_status_of(record)] += 1
+                accepted = {
+                    record.student_id
+                    for record in group
+                    if offer_status_of(record) in ACCEPTED_OFFER_STATUSES
+                }
+                joined = {
+                    record.student_id
+                    for record in group
+                    if offer_status_of(record) == "joined"
+                }
+                rows.append(
+                    {
+                        name_key: name,
+                        "offers": len(group),
+                        "by_status": counts,
+                        "students_accepted": len(accepted),
+                        "students_joined": len(joined),
+                        "acceptance_rate": (
+                            round(len(accepted) / len(student_ids) * 100, 2)
+                            if student_ids
+                            else 0.0
+                        ),
+                    }
+                )
+            rows.sort(key=lambda row: (-row["offers"], str(row[name_key])))
+            return rows
+
+        upcoming: list[dict[str, Any]] = []
+        for record in records:
+            if (
+                offer_status_of(record) not in ACTIVE_OFFER_STATUSES
+                or record.offer_deadline is None
+            ):
+                continue
+            deadline = record.offer_deadline
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            if deadline < now:
+                continue
+            upcoming.append(
+                {
+                    "id": record.id,
+                    "company_name": record.company.name if record.company else None,
+                    "student_name": record.student.name if record.student else None,
+                    "registration_number": (
+                        record.student.registration_number if record.student else None
+                    ),
+                    "job_role": record.job_role,
+                    "package": record.package,
+                    "offer_status": offer_status_of(record),
+                    "offer_deadline": deadline,
+                    "days_left": max(0, (deadline - now).days),
+                }
+            )
+        upcoming.sort(key=lambda row: row["offer_deadline"])
+
+        available_years = [
+            year
+            for (year,) in db.query(Student.academic_year)
+            .filter(Student.academic_year.is_not(None))
+            .distinct()
+            .order_by(Student.academic_year.desc())
+            .all()
+        ]
+
+        return {
+            "academic_year": academic_year,
+            "scope": academic_year or "All years",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "available_academic_years": available_years,
+            "total_offers": lifecycle["total_offers"],
+            "offers_by_status": lifecycle["by_status"],
+            "students_with_offers": lifecycle["students_with_offers"],
+            "students_accepted": lifecycle["students_accepted"],
+            "students_joined": lifecycle["students_joined"],
+            "acceptance_rate": lifecycle["acceptance_rate"],
+            "joining_rate": lifecycle["joining_rate"],
+            "by_branch": _breakdown(
+                "branch",
+                lambda record: (
+                    (record.student.branch if record.student else None) or "Unknown"
+                ),
+            ),
+            "by_company": _breakdown(
+                "company",
+                lambda record: (
+                    (record.company.name if record.company else None) or "Unknown"
+                ),
+            ),
+            "upcoming_deadlines": upcoming[:20],
         }
 
     @staticmethod
@@ -473,6 +655,7 @@ class AnalyticsService:
             "package_distribution": distribution,
             "branch_stats": branch_stats,
             "top_recruiters": top_recruiters,
+            "offer_lifecycle": _offer_lifecycle(records),
             "outcomes": {
                 "higher_studies_admitted": _outcome_count(
                     HigherStudiesTracking,
@@ -513,6 +696,7 @@ class AnalyticsService:
             "offers_per_student": report["offers_per_student"],
             "offers_per_placed_student": report["offers_per_placed_student"],
             "package_distribution": report["package_distribution"],
+            "offer_lifecycle": report["offer_lifecycle"],
             "branch_stats": [
                 {
                     "branch": row["branch"],

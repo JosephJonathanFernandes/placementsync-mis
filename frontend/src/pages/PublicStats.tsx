@@ -14,7 +14,10 @@ import {
   Award,
   Briefcase,
   Building2,
+  CheckCircle2,
+  Clock3,
   GraduationCap,
+  Handshake,
   Landmark,
   Loader2,
   LogIn,
@@ -22,6 +25,7 @@ import {
   ShieldCheck,
   Target,
   Wallet,
+  XCircle,
 } from "lucide-react";
 import { publicService } from "@/services/api";
 import type { PublicPlacementStats } from "@/types";
@@ -218,6 +222,90 @@ export function PublicStats() {
                       </div>
                     );
                   })}
+                </div>
+
+                <div className="mt-6 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 font-semibold text-gray-900">
+                      <Handshake className="h-4 w-4 text-indigo-600" /> Offer outcomes
+                    </h2>
+                    <span className="text-xs text-gray-500">
+                      {stats.offer_lifecycle.students_with_offers} students hold approved offers ·
+                      aggregate counts only
+                    </span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    {[
+                      {
+                        label: "Offered",
+                        value: stats.offer_lifecycle.by_status.offered,
+                        tone: "border-amber-200 bg-amber-50 text-amber-700",
+                        icon: Clock3,
+                      },
+                      {
+                        label: "Accepted",
+                        value: stats.offer_lifecycle.by_status.accepted,
+                        tone: "border-sky-200 bg-sky-50 text-sky-700",
+                        icon: CheckCircle2,
+                      },
+                      {
+                        label: "Declined",
+                        value: stats.offer_lifecycle.by_status.declined,
+                        tone: "border-red-200 bg-red-50 text-red-700",
+                        icon: XCircle,
+                      },
+                      {
+                        label: "Joined",
+                        value: stats.offer_lifecycle.by_status.joined,
+                        tone: "border-emerald-200 bg-emerald-50 text-emerald-700",
+                        icon: Handshake,
+                      },
+                      {
+                        label: "Revoked",
+                        value: stats.offer_lifecycle.by_status.revoked,
+                        tone: "border-gray-200 bg-gray-100 text-gray-600",
+                        icon: XCircle,
+                      },
+                    ].map((status) => {
+                      const Icon = status.icon;
+                      return (
+                        <div
+                          key={status.label}
+                          className={`rounded-lg border px-4 py-3 ${status.tone}`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold uppercase tracking-wide">
+                              {status.label}
+                            </span>
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <p className="mt-1 text-2xl font-bold">{status.value}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                      <p className="text-xs uppercase tracking-wide text-gray-500">
+                        Acceptance rate
+                      </p>
+                      <p className="mt-1 text-xl font-bold text-gray-900">
+                        {stats.offer_lifecycle.acceptance_rate}%
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        {stats.offer_lifecycle.students_accepted} students accepted or joined
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+                      <p className="text-xs uppercase tracking-wide text-gray-500">Joining rate</p>
+                      <p className="mt-1 text-xl font-bold text-gray-900">
+                        {stats.offer_lifecycle.joining_rate}%
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        {stats.offer_lifecycle.students_joined} students joined
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="mt-6 grid gap-4 lg:grid-cols-2">

@@ -15,6 +15,7 @@ Endpoints:
     POST   /api/student/submissions              - Submit a placement for officer review
     GET    /api/student/submissions              - List own submissions and their status
     GET    /api/student/official-records         - Approved records from the register
+    POST   /api/student/offers/{id}/respond      - Accept or decline one of your offers
     POST   /api/student/offer-letters            - Upload an offer letter
     GET    /api/student/offer-letters            - List own offer letters
     GET    /api/student/offer-letters/{id}       - Offer letter details
@@ -40,6 +41,7 @@ from app.models.company import Company
 from app.models.placement_record import PlacementRecord
 from app.models.student import Student
 from app.models.student_user import OfferLetter, StudentPlacementRecord, StudentUser
+from app.schemas.offer import OfferStatusUpdate
 from app.schemas.student_user import (
     StudentPlacementRecordCreate,
     StudentPlacementRecordOut,
@@ -48,6 +50,8 @@ from app.schemas.student_user import (
     SubmissionOut,
     VerificationResult,
 )
+from app.services.offer_policy import apply_offer_status, evaluate_offer
+from app.services.student_link import find_register_student
 
 router = APIRouter(prefix="/api/student", tags=["student-portal"])
 
@@ -65,31 +69,6 @@ OFFER_LETTER_DIR = os.path.join("exports", "offer_letters")
 # ---------------------------------------------------------------------------
 
 
-def _normalise_registration(value: str | None) -> str:
-    return re.sub(r"[^A-Za-z0-9]", "", value or "").upper()
-
-
-def find_register_student(db: Session, student_user: StudentUser) -> Student | None:
-    """Match a portal account to its row in the official register.
-
-    The two halves of the system use different tables (``student_users`` for
-    accounts, ``students`` for the register), so the link is resolved by
-    registration number rather than by adding a schema migration.
-    """
-    target = _normalise_registration(student_user.roll_number)
-    if not target:
-        return None
-    candidates = (
-        db.query(Student)
-        .filter(Student.registration_number.isnot(None))
-        .all()
-    )
-    for candidate in candidates:
-        if _normalise_registration(candidate.registration_number) == target:
-            return candidate
-    return None
-
-
 def _serialise_submission(record: PlacementRecord) -> SubmissionOut:
     return SubmissionOut(
         id=record.id,
@@ -101,6 +80,12 @@ def _serialise_submission(record: PlacementRecord) -> SubmissionOut:
         approval_status=record.approval_status,
         approved_by=record.approved_by,
         approved_at=record.approved_at,
+        offer_status=record.offer_status,
+        offer_deadline=record.offer_deadline,
+        joining_date=record.joining_date,
+        offer_status_note=record.offer_status_note,
+        offer_status_updated_at=record.offer_status_updated_at,
+        offer_status_updated_by=record.offer_status_updated_by,
         created_at=record.created_at,
     )
 
@@ -376,6 +361,13 @@ def create_submission(
                 ),
             )
 
+    decision = evaluate_offer(db, register_student.id, submission.package)
+    if not decision["allowed"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"One-offer policy: {decision['reason']}",
+        )
+
     record = PlacementRecord(
         student_id=register_student.id,
         company_id=company.id,
@@ -448,6 +440,65 @@ def list_official_records(
         .all()
     )
     return [_serialise_submission(r) for r in records]
+
+
+@router.post(
+    "/offers/{record_id}/respond",
+    response_model=SubmissionOut,
+    summary="Accept or decline one of your approved offers",
+)
+def respond_to_offer(
+    current_user: StudentUserDep,
+    record_id: int,
+    payload: OfferStatusUpdate,
+    db: Session = Depends(get_db),
+) -> SubmissionOut:
+    """Students may accept or decline their own approved offers.
+
+    The officer remains able to change any offer status from the register; this
+    endpoint only records the student's own decision.
+    """
+    decision = (payload.offer_status or "").strip().lower()
+    if decision not in {"accepted", "declined"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You can only accept or decline an offer",
+        )
+
+    register_student = find_register_student(db, current_user)
+    if register_student is None:
+        raise HTTPException(status_code=404, detail="Offer not found")
+
+    record = (
+        db.query(PlacementRecord)
+        .filter(
+            PlacementRecord.id == record_id,
+            PlacementRecord.student_id == register_student.id,
+            PlacementRecord.approval_status == "approved",
+        )
+        .first()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Offer not found")
+
+    apply_offer_status(
+        db,
+        record,
+        status=decision,
+        actor=current_user.email,
+        note=payload.note,
+        action="student_offer_response",
+    )
+    db.commit()
+    db.refresh(record)
+
+    logger.info(
+        "Student %s marked offer %s as %s",
+        current_user.email,
+        record_id,
+        decision,
+    )
+    return _serialise_submission(record)
 
 
 # ---------------------------------------------------------------------------

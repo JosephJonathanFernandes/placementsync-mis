@@ -11,6 +11,7 @@ import { Login } from "@/pages/Login";
 import { Reports } from "@/pages/Reports";
 import { Verification } from "@/pages/Verification";
 import { Drives } from "@/pages/Drives";
+import { Offers } from "@/pages/Offers";
 import { Analytics } from "@/pages/Analytics";
 import { Students } from "@/pages/Students";
 import { InstitutionReport } from "@/pages/InstitutionReport";
@@ -69,6 +70,7 @@ export function App() {
         <Route path="/register" element={<StaffPage><Register /></StaffPage>} />
         <Route path="/verification" element={<StaffPage><Verification /></StaffPage>} />
         <Route path="/drives" element={<StaffPage><Drives /></StaffPage>} />
+        <Route path="/offers" element={<StaffPage><Offers /></StaffPage>} />
         <Route path="/analytics" element={<StaffPage><Analytics /></StaffPage>} />
         <Route path="/institution" element={<StaffPage><InstitutionReport /></StaffPage>} />
         <Route path="/reports" element={<StaffPage><Reports /></StaffPage>} />
