@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-166%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-168%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -35,6 +35,7 @@ Around that core sits the placement-office workflow:
 17. **Institution report pack** — a NAAC/NIRF-style cohort report (students on the roster, optionally filtered by academic year) with placement rate, offers per student, highest/average/median package, package bands, branch-wise and recruiter tables, and other outcomes (higher studies, government jobs, startups). Downloadable as a PDF, plus an unauthenticated aggregate-only public stats page at `/stats`.
 18. **Tamper-evident audit chain** — every audit entry is chained to the previous one with SHA-256 (`prev_hash` / `entry_hash`). The Audit Log page verifies the chain and names the first entry that was modified, deleted, inserted or reordered.
 19. **Offer lifecycle & one-offer policy** — every approved record moves through `offered → accepted / declined / joined / revoked`. Students accept or decline their own offers in the portal; officers can update any offer in **Offers & Policy**. An opt-in one-offer policy blocks a second active offer unless it clears a dream-offer threshold or delta (checked on student submission, drive application and re-checked at approval, where an officer can override with an audited reason). Offer analytics cover status counts, student-based acceptance/joining rates, branch and company breakdowns and upcoming deadlines, and flow into the institution report, PDF pack and public stats.
+20. **Policy-aware workflow & responsive console** — the verification queue flags policy-blocked submissions before an officer clicks Approve, opens an override dialog with a required audit reason (and a reject dialog with a reason instead of a hardcoded string), and students get a live one-offer policy check while filling the submission form. The dashboard adds quick actions and upcoming offer deadlines; the app shell groups navigation, works on phones with a slide-over menu, and has a toggleable notifications panel with empty state.
 
 ## Core principles
 
@@ -60,7 +61,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (161 locally, 166 in CI) |
+| Tests | pytest (163 locally, 168 in CI) |
 
 ## Project structure
 
@@ -79,14 +80,14 @@ placement-sync/
 │   │                         # offer_policy, student_link
 │   ├── alembic/              # migration environment + versions/
 │   ├── alembic.ini
-│   ├── tests/                # 161 local tests (166 in CI)
+│   ├── tests/                # 163 local tests (168 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── pages/            # Dashboard, Inbox, Review, Verification, Students, Register,
 │   │   │                     # Drives, Offers, Analytics, InstitutionReport, Reports, Audit,
 │   │   │                     # Backup, Settings, PublicStats, StudentLogin, StudentPortal
-│   │   ├── components/       # Layout, Panel, OfferStatusBadge
+│   │   ├── components/       # Layout, Panel, Modal, OfferStatusBadge
 │   │   ├── hooks/            # useNotifications (WebSocket)
 │   │   ├── services/         # Axios clients (staff + student)
 │   │   └── types/            # TypeScript types
@@ -104,10 +105,10 @@ placement-sync/
 
 | Page | Purpose |
 |------|---------|
-| **Dashboard** | Placement statistics, Recharts charts (branch, company, package), filters |
+| **Dashboard** | Quick actions, upcoming offer deadlines, placement statistics, Recharts charts (branch, company, package), filters |
 | **Email Inbox** | Upload `.eml` or fetch from Gmail, view processing status |
 | **Review Queue** | Original email + extracted students, approve/edit/reject |
-| **Verification** | Student submissions, offer letters and student accounts awaiting an officer decision |
+| **Verification** | Student submissions (with per-row one-offer policy preview and audited override/reject dialogs), offer letters and student accounts awaiting an officer decision |
 | **Students** | Roster search/filter, CSV/Excel import with dry-run preview, master data edit, placement history |
 | **Placement Register** | Searchable table of approved records, Excel export, current offer status |
 | **Offers & Policy** | One-offer / dream-offer policy controls, lifecycle KPIs and breakdowns, upcoming deadlines, offer status editor |
@@ -188,9 +189,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**166 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, offer analytics, migration integrity (including the audit backfill and Phase 24 defaults) and PostgreSQL compatibility.
+**168 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, migration integrity (including the audit backfill and Phase 24 defaults) and PostgreSQL compatibility.
 
-Locally the suite reports `161 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 166 run there.
+Locally the suite reports `163 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 168 run there.
 
 ## Changing the schema
 
@@ -261,6 +262,14 @@ A package that cannot be parsed is blocked when an active offer exists, because 
 
 **Migration.** `b7c1e4a92f30` creates `placement_policies` and adds the six offer columns to `placement_records`; existing rows receive `offer_status='offered'` via the server default and the policy row is created lazily on first use with enforcement off.
 
+### Policy-aware verification and student preview (Phase 25)
+
+**Verification queue.** `GET /api/verification/submissions` adds a `policy` preview to every pending row (`one_offer_policy`, `allowed`, `reason`, `best_current_package`, `active_offer_count`); approved rows carry `policy: null`. The Verification page shows a "Policy OK" or "Policy block" badge and the reason inline. Blocked rows expose **Override & approve**, which opens a dialog requiring an override reason before calling `approve?override=true&reason=...`; a 409 from a stale queue also opens the same dialog instead of showing a bare error. Rejections now use a dialog with an editable reason that is stored in the audit log.
+
+**Student preview.** `GET /api/student/offer-policy?package=...` evaluates the same `evaluate_offer` rule used by submission and approval and returns `register_linked` plus the decision, the student's active offers and the current policy. Accounts not yet linked to the register get a clear `register_linked: false` answer. The student submit form debounces the package field, shows the live allowed/blocked result and policy note, and disables submit when the entered package would be blocked.
+
+**Dashboard and navigation.** The dashboard fetches offer analytics and verification counters alongside the placement stats (via `Promise.allSettled`, so a viewer without officer scope still sees stats) and adds quick-action cards and an **Offer deadlines** panel with the five soonest deadlines. The app shell groups navigation into Workflow / Records / Insights / System, adds a mobile slide-over menu with backdrop and route-close, fetches the signed-in user's username and role for the header chip, and turns notifications into a toggleable dropdown with an empty state, live status dot and **Mark all read**.
+
 ## Gmail OAuth setup (Phase 2+)
 
 1. Create a Google Cloud project and OAuth 2.0 credentials (Web application).
@@ -316,10 +325,12 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `GET` | `/api/student/dashboard` | Personal placement statistics |
 | `POST` | `/api/student/submissions` | Submit a placement for verification |
 | `GET` | `/api/student/official-records` | Own approved register records |
+| `GET` | `/api/student/offer-policy` | Preview the one-offer policy for a candidate package |
 | `POST` | `/api/student/offers/{id}/respond` | Accept or decline one of your approved offers |
 | `POST` | `/api/student/offer-letters` | Upload an offer letter |
 | `GET` | `/api/student/verify/{code}` | Public offer letter verification |
 | `GET` | `/api/verification/summary` | Pending-work counters |
+| `GET` | `/api/verification/submissions` | Pending submissions with a per-row offer policy preview |
 | `POST` | `/api/verification/submissions/{id}/approve` | Approve a submission into the register (re-checks offer policy; `override=true&reason=...` overrides) |
 | `POST` | `/api/verification/submissions/{id}/reject` | Reject a submission |
 | `POST` | `/api/verification/offer-letters/{id}/verify` | Verify an offer letter |
@@ -367,6 +378,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 22 - Alembic migrations, startup schema verification, drift guard in tests (125 tests)
 - [x] Phase 23 - Student roster master data + import, institution report pack + public stats, tamper-evident audit hash chain (153 tests)
 - [x] Phase 24 - Offer lifecycle tracking, one-offer / dream-offer policy with audited overrides, offer analytics + deadlines (166 tests)
+- [x] Phase 25 - Policy-aware verification dialogs, live student policy preview, dashboard command center, responsive navigation and notification UX (168 tests)
 
 ### Verified-not-stubbed
 

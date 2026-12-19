@@ -1,53 +1,235 @@
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard,
-  Mail,
-  ClipboardList,
-  Table,
-  Settings,
-  FileText,
-  Save,
-  LogOut,
-  User,
-  FileText as FileTextIcon,
-  Bell,
-  ShieldCheck,
-  CalendarDays,
   BarChart3,
+  Bell,
+  CalendarDays,
+  ChevronRight,
+  ClipboardList,
+  ExternalLink,
+  FileText,
+  Globe2,
   GraduationCap,
   Handshake,
   Landmark,
+  LayoutDashboard,
+  LogOut,
+  Mail,
+  Menu,
+  Save,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  Table,
+  X,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { removeToken } from "@/services/api";
+import { authService, removeToken } from "@/services/api";
 import { useNotifications } from "@/hooks/useNotifications";
 
 const cn = (...classes: string[]) => twMerge(clsx(classes));
 
-const NAV = [
-  { name: "Dashboard", href: "/", icon: LayoutDashboard },
-  { name: "Email Inbox", href: "/inbox", icon: Mail },
-  { name: "Review Queue", href: "/review", icon: ClipboardList },
-  { name: "Verification", href: "/verification", icon: ShieldCheck },
-  { name: "Students", href: "/students", icon: GraduationCap },
-  { name: "Placement Register", href: "/register", icon: Table },
-  { name: "Offers & Policy", href: "/offers", icon: Handshake },
-  { name: "Drives", href: "/drives", icon: CalendarDays },
-  { name: "Analytics", href: "/analytics", icon: BarChart3 },
-  { name: "Institution Report", href: "/institution", icon: Landmark },
-  { name: "Audit Log", href: "/audit", icon: FileText },
-  { name: "Backup", href: "/backup", icon: Save },
-  { name: "Reports", href: "/reports", icon: FileTextIcon },
-  { name: "Settings", href: "/settings", icon: Settings },
+type NavItem = {
+  name: string;
+  href: string;
+  icon: typeof LayoutDashboard;
+  external?: boolean;
+};
+
+type NavGroup = {
+  label: string;
+  items: NavItem[];
+};
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: "Workflow",
+    items: [
+      { name: "Dashboard", href: "/", icon: LayoutDashboard },
+      { name: "Email Inbox", href: "/inbox", icon: Mail },
+      { name: "Review Queue", href: "/review", icon: ClipboardList },
+      { name: "Verification", href: "/verification", icon: ShieldCheck },
+    ],
+  },
+  {
+    label: "Records",
+    items: [
+      { name: "Students", href: "/students", icon: GraduationCap },
+      { name: "Placement Register", href: "/register", icon: Table },
+      { name: "Offers & Policy", href: "/offers", icon: Handshake },
+      { name: "Drives", href: "/drives", icon: CalendarDays },
+    ],
+  },
+  {
+    label: "Insights",
+    items: [
+      { name: "Analytics", href: "/analytics", icon: BarChart3 },
+      { name: "Institution Report", href: "/institution", icon: Landmark },
+      { name: "Public Stats", href: "/stats", icon: Globe2, external: true },
+    ],
+  },
+  {
+    label: "System",
+    items: [
+      { name: "Reports", href: "/reports", icon: FileText },
+      { name: "Audit Log", href: "/audit", icon: ScrollText },
+      { name: "Backup", href: "/backup", icon: Save },
+      { name: "Settings", href: "/settings", icon: Settings },
+    ],
+  },
 ];
+
+const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
+
+function matchesPath(pathname: string, href: string): boolean {
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function readStoredUser(): { username: string; role?: string } | null {
+  try {
+    const raw = localStorage.getItem("placementsync_user");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.username === "string") {
+      return { username: parsed.username, role: parsed.role };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+  const location = useLocation();
+
+  return (
+    <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4" aria-label="Main navigation">
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label}>
+          <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+            {group.label}
+          </p>
+          <div className="space-y-1">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const active = matchesPath(location.pathname, item.href);
+              const classes = cn(
+                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                active
+                  ? "bg-indigo-50 text-indigo-700"
+                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+              );
+
+              if (item.external) {
+                return (
+                  <a
+                    key={item.name}
+                    href={item.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={onNavigate}
+                    className={classes}
+                  >
+                    <Icon className="h-5 w-5 shrink-0" />
+                    <span className="flex-1">{item.name}</span>
+                    <ExternalLink className="h-3 w-3 text-gray-400" aria-hidden="true" />
+                  </a>
+                );
+              }
+
+              return (
+                <Link
+                  key={item.name}
+                  to={item.href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  className={classes}
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  {item.name}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const token = localStorage.getItem("placementsync_token");
-  const user = localStorage.getItem("placementsync_user");
-  const { notifications, unreadCount, markAsRead } = useNotifications();
+  const [user, setUser] = useState<{ username: string; role?: string } | null>(readStoredUser);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsRef = useRef<HTMLDivElement | null>(null);
+  const { notifications, unreadCount, connected, markAsRead } = useNotifications();
+
+  // The login response only carries a token, so fetch the profile once and
+  // cache just the display fields alongside the token.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    authService
+      .me()
+      .then((response) => {
+        if (cancelled) return;
+        const next = { username: response.data.username, role: response.data.role };
+        setUser(next);
+        localStorage.setItem("placementsync_user", JSON.stringify(next));
+      })
+      .catch(() => {
+        // A 401 is handled by the API interceptor; keep the cached fallback.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Navigating closes any open overlays.
+  useEffect(() => {
+    setMobileOpen(false);
+    setNotificationsOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        notificationsRef.current &&
+        !notificationsRef.current.contains(event.target as Node)
+      ) {
+        setNotificationsOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNotificationsOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [notificationsOpen]);
 
   const handleLogout = () => {
     removeToken();
@@ -55,139 +237,215 @@ export function Layout({ children }: { children: React.ReactNode }) {
     navigate("/login");
   };
 
-  const authButtons = token ? (
-    <>
-      <div className="hidden md:flex items-center gap-2">
-        <User className="h-5 w-5 text-gray-600" />
-        <span className="text-sm font-medium text-gray-700 hidden sm:block">
-          {user ? JSON.parse(user).username : "User"}
-        </span>
-      </div>
-      <div className="relative">
-        <button
-          onClick={markAsRead}
-          className="relative"
-          title="View notifications"
-        >
-          <Bell className="h-5 w-5 text-gray-600 hover:text-indigo-600" />
-          {unreadCount > 0 && (
-            <span className="absolute top-1 right-1 h-4 w-4 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center">
-              {unreadCount > 9 ? "9+" : unreadCount}
-            </span>
-          )}
-        </button>
-        <div className="absolute right-0 mt-2 w-72 bg-white border border-gray-200 rounded-lg shadow-lg z-50 hidden md:block">
-          <div className="p-3 border-b border-gray-100">
-            <h3 className="text-sm font-semibold text-gray-700">Notifications</h3>
-            <p className="text-xs text-gray-500">{unreadCount} unread</p>
-          </div>
-          <div className="max-h-60 overflow-y-auto">
-            {notifications.slice(0, 10).map((n, i) => (
-              <div key={i} className="p-3 border-b border-gray-50 hover:bg-gray-50">
-                <p className="text-xs font-medium text-gray-900">{n.message || n.type}</p>
-                <p className="text-xs text-gray-500">
-                  {new Date(n.timestamp || Date.now()).toLocaleTimeString()}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-      <button
-        onClick={handleLogout}
-        className="btn-outline text-sm px-3 py-1.5"
-      >
-        <LogOut className="h-4 w-4 mr-2" />
-        Sign out
-      </button>
-    </>
-  ) : (
-    <button
-      onClick={() => navigate("/login")}
-      className="btn-primary text-sm px-4 py-2"
-    >
-      Sign in
-    </button>
-  );
+  const displayName = user?.username ?? "User";
+  const roleLabel = user?.role ? user.role.replace(/_/g, " ") : "staff";
+  const initials = displayName.slice(0, 2).toUpperCase();
+  const currentTitle =
+    NAV_ITEMS.find((item) => !item.external && matchesPath(location.pathname, item.href))?.name ??
+    "Dashboard";
 
   return (
-    <div className="min-h-screen bg-gray-50 border-gray-200">
-      <nav className="flex h-16 items-center justify-between border-b border-gray-200 bg-white px-4">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-auto rounded-md bg-indigo-600 p-1 text-white">
-            <span className="ml-1 text-sm font-bold">PS</span>
+    <div className="min-h-screen bg-gray-50">
+      <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-gray-200 bg-white px-4 sm:px-6">
+        {token && (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="rounded-md p-2 text-gray-600 hover:bg-gray-100 md:hidden"
+            aria-label="Open navigation"
+            aria-expanded={mobileOpen}
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        )}
+
+        <Link to="/" className="flex items-center gap-2" aria-label="PlacementSync dashboard">
+          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 text-sm font-bold text-white">
+            PS
+          </span>
+          <span className="font-bold tracking-tight text-gray-900">PlacementSync</span>
+        </Link>
+
+        {token && (
+          <div className="ml-4 hidden items-center gap-1.5 text-sm lg:flex">
+            <ChevronRight className="h-4 w-4 text-gray-300" aria-hidden="true" />
+            <span className="font-medium text-gray-600">{currentTitle}</span>
           </div>
-          <span className="font-bold text-gray-900 tracking-tight">PlacementSync</span>
+        )}
+
+        <div className="ml-auto flex items-center gap-1.5 sm:gap-3">
+          {token ? (
+            <>
+              <div className="relative" ref={notificationsRef}>
+                <button
+                  type="button"
+                  onClick={() => setNotificationsOpen((open) => !open)}
+                  className="relative rounded-full p-2 text-gray-600 hover:bg-gray-100 hover:text-indigo-600"
+                  aria-label={
+                    unreadCount > 0
+                      ? `Notifications, ${unreadCount} unread`
+                      : "Notifications"
+                  }
+                  aria-expanded={notificationsOpen}
+                  aria-haspopup="true"
+                >
+                  <Bell className="h-5 w-5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute right-0 top-0 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                      {unreadCount > 9 ? "9+" : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notificationsOpen && (
+                  <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
+                    <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-4 py-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-gray-900">Notifications</h3>
+                        <p className="flex items-center gap-1.5 text-xs text-gray-500">
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              connected ? "bg-emerald-500" : "bg-gray-300"
+                            }`}
+                          />
+                          {unreadCount} unread · {connected ? "live" : "reconnecting"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={markAsRead}
+                        disabled={unreadCount === 0 && notifications.length === 0}
+                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-300"
+                      >
+                        Mark all read
+                      </button>
+                    </div>
+                    <div className="max-h-80 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <div className="px-4 py-8 text-center">
+                          <Bell className="mx-auto h-6 w-6 text-gray-300" />
+                          <p className="mt-2 text-sm font-medium text-gray-600">
+                            No notifications yet
+                          </p>
+                          <p className="mt-0.5 text-xs text-gray-400">
+                            Placement activity will appear here as it happens.
+                          </p>
+                        </div>
+                      ) : (
+                        notifications.slice(0, 10).map((notification, index) => (
+                          <div
+                            key={`${notification.timestamp ?? "notification"}-${index}`}
+                            className="border-b border-gray-50 px-4 py-3 last:border-b-0 hover:bg-gray-50"
+                          >
+                            <p className="text-sm text-gray-900">
+                              {notification.message || notification.type}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-gray-500">
+                              {notification.timestamp
+                                ? new Date(notification.timestamp).toLocaleString()
+                                : "Just now"}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="hidden items-center gap-2 rounded-full border border-gray-200 bg-gray-50 py-1 pl-1 pr-3 sm:flex"
+                title={`${displayName} · ${roleLabel}`}
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
+                  {initials}
+                </span>
+                <span className="leading-tight">
+                  <span className="block max-w-[10rem] truncate text-xs font-semibold text-gray-800">
+                    {displayName}
+                  </span>
+                  <span className="block text-[10px] uppercase tracking-wide text-gray-500">
+                    {roleLabel}
+                  </span>
+                </span>
+              </div>
+
+              <div
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white sm:hidden"
+                title={`${displayName} · ${roleLabel}`}
+              >
+                {initials}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="btn-outline px-2.5 py-1.5 text-sm"
+                aria-label="Sign out"
+              >
+                <LogOut className="h-4 w-4 sm:mr-2" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate("/login")}
+              className="btn-primary px-4 py-2 text-sm"
+            >
+              Sign in
+            </button>
+          )}
         </div>
-        <div className="flex items-center gap-4">
-          <nav className="hidden md:flex items-center gap-2">
-            <Link
-              to="/"
-              className={cn(
-                "px-3 py-2 text-sm font-medium transition-colors",
-                location.pathname === "/"
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-              )}
-            >
-              Dashboard
-            </Link>
-            <Link
-              to="/inbox"
-              className={cn(
-                "px-3 py-2 text-sm font-medium transition-colors",
-                location.pathname === "/inbox"
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-              )}
-            >
-              Inbox
-            </Link>
-            <Link
-              to="/review"
-              className={cn(
-                "px-3 py-2 text-sm font-medium transition-colors",
-                location.pathname === "/review"
-                  ? "bg-indigo-50 text-indigo-700"
-                  : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-              )}
-            >
-              Review
-            </Link>
-          </nav>
-          <div className="flex items-center gap-3">{authButtons}</div>
-        </div>
-      </nav>
+      </header>
 
       <div className="flex">
-        <aside className="hidden w-64 flex-col border-r border-gray-200 bg-white md:flex">
-          <div className="flex h-full flex-col py-6">
-            <nav className="flex-1 space-y-1 px-3">
-              {NAV.map((item) => {
-                const Icon = item.icon;
-                const active = location.pathname === item.href;
-                return (
-                  <Link
-                    key={item.name}
-                    to={item.href}
-                    className={cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                      active
-                        ? "bg-indigo-50 text-indigo-700"
-                        : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
-                    )}
-                  >
-                    <Icon className="h-5 w-5" />
-                    {item.name}
-                  </Link>
-                );
-              })}
-            </nav>
+        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-64 shrink-0 flex-col border-r border-gray-200 bg-white md:flex">
+          <SidebarNav />
+          <div className="border-t border-gray-200 px-4 py-3 text-[11px] leading-relaxed text-gray-400">
+            Every register entry requires human approval.
           </div>
         </aside>
 
-        <div className="flex-1">{children}</div>
+        <div className="min-w-0 flex-1">{children}</div>
       </div>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 md:hidden" role="presentation">
+          <div
+            className="absolute inset-0 bg-gray-900/40"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <div
+            className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-white shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation"
+          >
+            <div className="flex h-16 items-center justify-between border-b border-gray-200 px-4">
+              <span className="flex items-center gap-2 font-bold tracking-tight text-gray-900">
+                <span className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 text-sm font-bold text-white">
+                  PS
+                </span>
+                PlacementSync
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="rounded-md p-2 text-gray-500 hover:bg-gray-100"
+                aria-label="Close navigation"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <SidebarNav onNavigate={() => setMobileOpen(false)} />
+            <div className="border-t border-gray-200 px-4 py-3 text-xs text-gray-500">
+              Signed in as <span className="font-semibold text-gray-700">{displayName}</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

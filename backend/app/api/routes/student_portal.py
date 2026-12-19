@@ -15,6 +15,7 @@ Endpoints:
     POST   /api/student/submissions              - Submit a placement for officer review
     GET    /api/student/submissions              - List own submissions and their status
     GET    /api/student/official-records         - Approved records from the register
+    GET    /api/student/offer-policy             - Preview the one-offer policy
     POST   /api/student/offers/{id}/respond      - Accept or decline one of your offers
     POST   /api/student/offer-letters            - Upload an offer letter
     GET    /api/student/offer-letters            - List own offer letters
@@ -50,7 +51,12 @@ from app.schemas.student_user import (
     SubmissionOut,
     VerificationResult,
 )
-from app.services.offer_policy import apply_offer_status, evaluate_offer
+from app.services.offer_policy import (
+    apply_offer_status,
+    evaluate_offer,
+    get_or_create_policy,
+    policy_payload,
+)
 from app.services.student_link import find_register_student
 
 router = APIRouter(prefix="/api/student", tags=["student-portal"])
@@ -440,6 +446,50 @@ def list_official_records(
         .all()
     )
     return [_serialise_submission(r) for r in records]
+
+
+@router.get(
+    "/offer-policy",
+    summary="Preview the one-offer policy for a candidate package",
+)
+def preview_offer_policy(
+    current_user: StudentUserDep,
+    package: str | None = Query(
+        None, description="Candidate package, e.g. '12 LPA'"
+    ),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Let a student check the policy before submitting.
+
+    The answer is deliberately identical to the one the submission and approval
+    paths use, so the portal cannot promise something the officer later blocks.
+    A student whose roll number is not linked to the register yet gets a clear
+    "not linked" answer instead of a misleading pass.
+    """
+    register_student = find_register_student(db, current_user)
+    if register_student is None:
+        policy = get_or_create_policy(db)
+        db.commit()
+        db.refresh(policy)
+        return {
+            "register_linked": False,
+            "allowed": True,
+            "reason": (
+                "Your roll number is not linked to the placement register yet; "
+                "the one-offer policy will be checked once the placement office "
+                "links it."
+            ),
+            "new_package": None,
+            "best_current_package": None,
+            "active_offer_count": 0,
+            "active_offers": [],
+            "policy": policy_payload(policy),
+        }
+
+    result = evaluate_offer(db, register_student.id, package)
+    db.commit()
+    result["register_linked"] = True
+    return result
 
 
 @router.post(

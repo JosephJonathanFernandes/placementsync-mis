@@ -42,6 +42,7 @@ import type {
   OfferAnalytics,
   OfferStatusResponse,
   OfferStatusUpdate,
+  StudentPolicyCheck,
 } from "@/types";
 
 const api: AxiosInstance = axios.create({
@@ -473,6 +474,10 @@ export const studentService = {
   submissions: () => studentApi.get<Submission[]>("/student/submissions"),
   officialRecords: () =>
     studentApi.get<Submission[]>("/student/official-records"),
+  offerPolicy: (packageValue?: string) =>
+    studentApi.get<StudentPolicyCheck>("/student/offer-policy", {
+      params: packageValue ? { package: packageValue } : {},
+    }),
   respondToOffer: (
     recordId: number,
     data: { offer_status: "accepted" | "declined"; note?: string },

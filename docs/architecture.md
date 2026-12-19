@@ -299,7 +299,7 @@ Phase 21 test files:
 | `test_postgres_dialect.py` | DDL compiles for PostgreSQL; analytics, funnel and drive ordering run against a real Postgres when `TEST_DATABASE_URL` is set |
 | `test_migrations.py` | Migration round-trip (up/down/up), offline SQL, drift guard against the models, legacy-database stamping, missing-column diagnosis, Phase 23 audit backfill |
 | `test_roster.py` | Template download, dry-run rollback, CSV/XLSX import, upsert + blank-cell preservation, validation errors, search/filters/pagination, role checks, detail + placement history, officer edits with audit |
-| `test_offers.py` | Offer lifecycle statuses, policy defaults/permissions, submission/drive/approval enforcement, audited override, student accept/decline ownership, policy preview, offer analytics, institution/public lifecycle and PDF |
+| `test_offers.py` | Offer lifecycle statuses, policy defaults/permissions, submission/drive/approval enforcement, audited override, student accept/decline ownership, officer policy preview, verification-queue policy previews, student-facing policy preview, offer analytics, institution/public lifecycle and PDF |
 | `test_institution_report.py` | Cohort metrics (all years and year-filtered), branch/recruiter tables, package bands, other outcomes, public aggregate whitelist, empty-database safety, PDF export, officer-only analytics |
 | `test_audit_chain.py` | Genesis link, sequential chaining, multi-entry commit chaining, tamper/delete/raw-insert detection, auth requirement |
 
@@ -710,7 +710,91 @@ numbers.
 portal refreshes all data after a response so the dashboard counts update
 without a reload.
 
-## Limitations (after Phase 24)
+## Phase 25 — Policy-aware verification, live student preview, command center and responsive console
+
+Phase 25 has **no schema change and no migration**. It adds two read
+endpoints and reworks the officer and student decision flows so the policy is
+visible before a button is pressed.
+
+### Verification queue policy preview
+
+`GET /api/verification/submissions` calls `_policy_preview()` for every
+returned row. For a `pending` record it runs the same `evaluate_offer()` used
+by approval, with `exclude_record_id=record.id`, and attaches:
+
+```json
+{
+  "one_offer_policy": true,
+  "allowed": false,
+  "reason": "The student already holds 8 LPA. ...",
+  "best_current_package": 8.0,
+  "active_offer_count": 1
+}
+```
+
+Approved/rejected rows carry `"policy": null`. The preview is **advisory**: the
+approval endpoint still re-evaluates the policy inside the same request that
+writes the register, and a block still returns 409. The frontend uses the
+preview to label a row **Policy block** with its reason and to offer
+**Override & approve**; if the preview was stale and the server returns 409,
+the same override dialog opens with the server's message.
+
+### Student-facing policy preview
+
+`GET /api/student/offer-policy?package=...` returns the `evaluate_offer()`
+decision for the signed-in student plus `register_linked`. A student whose
+roll number does not match a register row receives `register_linked: false`,
+`allowed: true` and an explanation — never a 404 or another student's offers.
+The endpoint commits the lazily created singleton policy row just like
+`GET /api/policy`.
+
+The student submit form debounces the package field (400 ms) and calls this
+endpoint. It shows the allowed/blocked reason and any placement-office note,
+and disables submit while the entered package is blocked. The server-side
+checks on `POST /api/student/submissions` and approval remain the authority.
+
+### Decision dialogs
+
+`components/Modal.tsx` is a shared dialog with Escape/backdrop close, body
+scroll lock and `role="dialog" aria-modal="true"`. The Verification page uses
+it for:
+
+- **Override & approve** — explains the policy reason, requires a non-empty
+  reason, then calls `approve?override=true&reason=...`. The audit entry is
+  written by the existing approval path.
+- **Reject submission** — replaces the hardcoded `"Rejected by placement office"`
+  text with an editable reason (defaulted, non-empty) saved in the audit log.
+
+### Dashboard command center
+
+`Dashboard.tsx` fetches `recordsService.stats`, `analyticsService.offers` and
+`verificationService.summary` with `Promise.allSettled`, so a role that cannot
+call an officer-only endpoint still sees its placement stats. It adds:
+
+- Four quick-action links (Verification queue, Review queue, Offers & policy,
+  Institution report) with live counters where available.
+- An **Offer deadlines** panel showing up to five rows from
+  `upcoming_deadlines` with days-left badges (red ≤ 3, amber ≤ 7), linking to
+  `/offers`.
+- A skeleton loading state instead of a plain "Loading statistics…" line.
+
+### Responsive navigation and notifications
+
+`Layout.tsx` groups the sidebar into **Workflow / Records / Insights / System**
+and keeps active-route matching exact for `/` and prefix-aware otherwise.
+Below `md` the sidebar is replaced by a slide-over drawer with a backdrop,
+Escape close, body scroll lock and close-on-navigate; the header carries a
+hamburger button and a current-page label on wide screens. The user chip reads
+`authService.me()` once (the login response only contains a token) and falls
+back to cached `placementsync_user` fields.
+
+Notifications are now a toggleable dropdown instead of an always-rendered box:
+click-outside and Escape close it, the bell shows the unread badge, the panel
+shows live/reconnecting status, an empty state, the latest ten messages, and a
+**Mark all read** action. Opening the panel no longer clears unread messages by
+accident.
+
+## Limitations (after Phase 25)
 
 - Student matching is by name (+ registration number when present); two
   different students with identical names are treated as one. Portal
@@ -765,6 +849,25 @@ without a reload.
 - The student portal can accept or decline any approved offer even after a
   previous response, but cannot set `joined` or `revoked`; those remain
   officer-only so the register reflects verified joining.
+- The verification queue policy preview is computed per pending row (up to
+  200 rows) with two small queries per row. That is fine for a college-sized
+  queue; a larger deployment should batch active offers by student id.
+- The queue preview can go stale if the policy or the student's offers change
+  between loading the list and clicking Approve. Approval always re-checks and
+  the resulting 409 opens the override dialog, so no policy block can be
+  bypassed by the stale preview.
+- The student preview evaluates a candidate package without reserving a slot;
+  two submissions made at the same moment are still subject to the duplicate
+  check and the approval-time policy re-check. Entering no package while the
+  student holds an active offer returns a blocked preview, but the form only
+  disables submit once a package is typed so the hint can explain the rule.
+- Dashboard quick actions and the offer-deadlines panel call officer-only
+  endpoints (`verification/summary`, `analytics/offers`). A non-officer role
+  sees the cards without counters and no deadlines panel rather than an error.
+- Notifications are live WebSocket messages held in memory by
+  `useNotifications`; they are not persisted and disappear on refresh. Opening
+  the dropdown no longer marks them read — **Mark all read** clears the list.
+  Mobile navigation is responsive CSS, not an installable/offline PWA.
 
 
 

@@ -20,6 +20,7 @@ import type {
   DriveApplication,
   OfferLetter,
   StudentDashboard,
+  StudentPolicyCheck,
   StudentProfile,
   Submission,
   TrackedApplication,
@@ -466,6 +467,51 @@ function SubmitForm({ verified, onDone }: { verified: boolean; onDone: () => voi
   const [state, setState] = useState<{ kind: "idle" | "saving" | "ok" | "error"; message?: string }>({
     kind: "idle",
   });
+  const [policy, setPolicy] = useState<StudentPolicyCheck | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(false);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+
+  // Live policy preview: debounce the package field so the student sees
+  // whether the submission would pass the one-offer rule before submitting.
+  useEffect(() => {
+    if (!verified) {
+      setPolicy(null);
+      setPolicyError(null);
+      setPolicyLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const packageValue = form.package.trim();
+    setPolicyLoading(true);
+    setPolicyError(null);
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await studentService.offerPolicy(packageValue || undefined);
+        if (!cancelled) setPolicy(response.data);
+      } catch {
+        if (!cancelled) {
+          setPolicy(null);
+          setPolicyError("Could not check the one-offer policy right now.");
+        }
+      } finally {
+        if (!cancelled) setPolicyLoading(false);
+      }
+    }, 400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [form.package, verified]);
+
+  const hasPackage = form.package.trim().length > 0;
+  const policyBlocked = Boolean(
+    policy &&
+      !policyLoading &&
+      policy.register_linked &&
+      policy.policy.one_offer_policy &&
+      !policy.allowed &&
+      hasPackage,
+  );
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -483,6 +529,7 @@ function SubmitForm({ verified, onDone }: { verified: boolean; onDone: () => voi
         message: "Submitted. The placement office will verify it before it reaches the register.",
       });
       setForm({ company_name: "", job_role: "", package: "", selection_date: "", status: "Selected" });
+      setPolicy(null);
       onDone();
     } catch (err: any) {
       const detail = err?.response?.data?.detail;
@@ -492,6 +539,69 @@ function SubmitForm({ verified, onDone }: { verified: boolean; onDone: () => voi
       });
     }
   }
+
+  const policyHint = (() => {
+    if (!verified) return null;
+    if (policyLoading) {
+      return (
+        <p className="flex items-center gap-1.5 text-xs text-gray-500">
+          <Loader2 className="h-3 w-3 animate-spin" /> Checking the one-offer policy…
+        </p>
+      );
+    }
+    if (policyError) {
+      return <p className="text-xs text-amber-700">{policyError}</p>;
+    }
+    if (!policy) return null;
+    if (!policy.register_linked) {
+      return (
+        <p className="text-xs text-amber-700">
+          Your roll number is not linked to the placement register yet. The one-offer policy will
+          be checked once the placement office links it.
+        </p>
+      );
+    }
+    if (!policy.policy.one_offer_policy) {
+      return (
+        <p className="text-xs text-gray-500">
+          No one-offer restriction is active; your submission will only be checked for duplicates
+          and by the placement office.
+        </p>
+      );
+    }
+    if (!policy.allowed && !hasPackage && policy.active_offer_count > 0) {
+      return (
+        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          You already hold an active offer. Enter the new package to see whether it qualifies as a
+          dream offer under the one-offer policy.
+        </p>
+      );
+    }
+    return (
+      <div
+        className={`rounded-md border px-3 py-2 text-xs ${
+          policy.allowed
+            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+            : "border-amber-200 bg-amber-50 text-amber-800"
+        }`}
+      >
+        <p className="flex items-center gap-1.5 font-semibold">
+          {policy.allowed ? (
+            <CheckCircle2 className="h-3.5 w-3.5" />
+          ) : (
+            <AlertCircle className="h-3.5 w-3.5" />
+          )}
+          {policy.allowed
+            ? "One-offer policy check: allowed"
+            : "One-offer policy check: this submission would be blocked"}
+        </p>
+        <p className="mt-1 leading-relaxed">{policy.reason}</p>
+        {policy.policy.policy_note && (
+          <p className="mt-1 italic">Placement office note: {policy.policy.policy_note}</p>
+        )}
+      </div>
+    );
+  })();
 
   return (
     <section className="panel p-6">
@@ -543,9 +653,11 @@ function SubmitForm({ verified, onDone }: { verified: boolean; onDone: () => voi
           <input
             className="input"
             value={form.package}
+            placeholder="e.g. 12 LPA"
             onChange={(event) => setForm({ ...form, package: event.target.value })}
           />
         </Field>
+        {policyHint && <div className="sm:col-span-2">{policyHint}</div>}
         <Field label="Selection date">
           <input
             className="input"
@@ -568,7 +680,12 @@ function SubmitForm({ verified, onDone }: { verified: boolean; onDone: () => voi
         <div className="flex items-end">
           <button
             className="btn-primary w-full justify-center"
-            disabled={!verified || state.kind === "saving"}
+            disabled={!verified || state.kind === "saving" || policyBlocked}
+            title={
+              policyBlocked
+                ? "This package does not pass the one-offer policy. Raise the package or contact the placement office."
+                : undefined
+            }
           >
             {state.kind === "saving" ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />

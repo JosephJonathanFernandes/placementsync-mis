@@ -121,6 +121,32 @@ export interface PolicyCheckResult {
   };
 }
 
+export interface SubmissionPolicyPreview {
+  one_offer_policy: boolean;
+  allowed: boolean;
+  reason: string;
+  best_current_package: number | null;
+  active_offer_count: number;
+}
+
+export interface StudentPolicyCheck {
+  register_linked: boolean;
+  allowed: boolean;
+  reason: string;
+  new_package: number | null;
+  best_current_package: number | null;
+  active_offer_count: number;
+  active_offers: PolicyCheckResult["active_offers"];
+  policy: {
+    one_offer_policy: boolean;
+    dream_offer_threshold: number | null;
+    dream_offer_delta: number | null;
+    policy_note: string | null;
+    updated_by?: string | null;
+    updated_at?: string | null;
+  };
+}
+
 export interface OfferStatusResponse {
   id: number;
   company_name: string | null;
@@ -377,6 +403,8 @@ export interface Submission {
   offer_status_updated_at: string | null;
   offer_status_updated_by: string | null;
   created_at: string;
+  /** Present on pending officer-queue rows only (Phase 25). */
+  policy?: SubmissionPolicyPreview | null;
 }
 
 export interface TrackedApplication {

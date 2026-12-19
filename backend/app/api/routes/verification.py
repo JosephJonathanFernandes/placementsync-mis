@@ -36,7 +36,34 @@ from app.services.offer_policy import evaluate_offer
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 
 
-def _submission_payload(record: PlacementRecord) -> dict[str, Any]:
+def _policy_preview(db: Session, record: PlacementRecord) -> dict[str, Any] | None:
+    """Explain how the one-offer policy would treat this pending submission.
+
+    The approval endpoint re-checks the policy because it may change between
+    submission and review. Showing the same decision in the queue lets the
+    officer see a block before clicking Approve and reach for the audited
+    override instead of being surprised by a 409.
+    """
+    if record.approval_status != "pending":
+        return None
+    decision = evaluate_offer(
+        db,
+        record.student_id,
+        record.package,
+        exclude_record_id=record.id,
+    )
+    return {
+        "one_offer_policy": decision["policy"]["one_offer_policy"],
+        "allowed": decision["allowed"],
+        "reason": decision["reason"],
+        "best_current_package": decision["best_current_package"],
+        "active_offer_count": decision["active_offer_count"],
+    }
+
+
+def _submission_payload(
+    record: PlacementRecord, policy: dict[str, Any] | None = None
+) -> dict[str, Any]:
     return {
         "id": record.id,
         "student_name": record.student.name if record.student else None,
@@ -57,6 +84,7 @@ def _submission_payload(record: PlacementRecord) -> dict[str, Any]:
         "offer_status_updated_at": record.offer_status_updated_at,
         "offer_status_updated_by": record.offer_status_updated_by,
         "created_at": record.created_at,
+        "policy": policy,
     }
 
 
@@ -99,7 +127,10 @@ def list_submissions(
         query = query.filter(PlacementRecord.approval_status == approval_status)
 
     records = query.order_by(PlacementRecord.created_at.desc()).limit(200).all()
-    return [_submission_payload(r) for r in records]
+    return [
+        _submission_payload(r, _policy_preview(db, r))
+        for r in records
+    ]
 
 
 @router.post(

@@ -230,6 +230,11 @@ Notes on the Phase 24 revision:
 - The revision uses batch mode on SQLite (`recreate="never"` in offline SQL), so
   `alembic upgrade head --sql` remains usable for reviewing the DDL.
 
+Phase 25 (policy-aware verification, student policy preview, dashboard command
+center, responsive navigation) adds **no migration**: `head` stays at
+`b7c1e4a92f30`. Deploying it is a code-only upgrade; the frontend must be
+rebuilt (`npm run build`) alongside the backend.
+
 ### Existing databases (created before migrations existed)
 
 A database created by the old `create_all` path has all the tables but no

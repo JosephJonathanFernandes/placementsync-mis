@@ -370,6 +370,97 @@ def test_policy_check_preview(client, student_client):
     assert missing.status_code == 404
 
 
+def test_verification_queue_exposes_policy_preview(client, student_client):
+    _create_approved_offer(client, student_client, "Acme Corp", "SDE", "8 LPA")
+    pending = _submit(student_client, "Beta Ltd", "Analyst", "9 LPA")
+    assert pending.status_code == 201
+    record_id = pending.json()["id"]
+
+    # The policy is switched on after submission, which is exactly the case the
+    # queue preview exists to flag before the officer clicks Approve.
+    _set_policy(client)
+
+    rows = client.get(
+        "/api/verification/submissions", params={"approval_status": "pending"}
+    ).json()
+    row = next(item for item in rows if item["id"] == record_id)
+    assert row["policy"]["one_offer_policy"] is True
+    assert row["policy"]["allowed"] is False
+    assert row["policy"]["active_offer_count"] == 1
+    assert row["policy"]["best_current_package"] == 8.0
+    assert "already holds" in row["policy"]["reason"].lower()
+
+    # Approved records carry no pending-decision preview.
+    all_rows = client.get(
+        "/api/verification/submissions", params={"approval_status": "all"}
+    ).json()
+    approved = next(item for item in all_rows if item["approval_status"] == "approved")
+    assert approved["policy"] is None
+
+    # Turning the policy off makes the same pending row preview as allowed.
+    _set_policy(client, one_offer_policy=False)
+    rows = client.get(
+        "/api/verification/submissions", params={"approval_status": "pending"}
+    ).json()
+    row = next(item for item in rows if item["id"] == record_id)
+    assert row["policy"]["one_offer_policy"] is False
+    assert row["policy"]["allowed"] is True
+
+
+def test_student_offer_policy_preview(client, student_client):
+    _set_policy(client, dream_offer_threshold=15)
+    _create_approved_offer(client, student_client, "Acme Corp", "SDE", "8 LPA")
+
+    low = student_client.get(
+        "/api/student/offer-policy", params={"package": "10 LPA"}
+    )
+    assert low.status_code == 200, low.text
+    body = low.json()
+    assert body["register_linked"] is True
+    assert body["allowed"] is False
+    assert body["best_current_package"] == 8.0
+    assert body["active_offer_count"] == 1
+    assert body["policy"]["one_offer_policy"] is True
+
+    high = student_client.get(
+        "/api/student/offer-policy", params={"package": "15 LPA"}
+    ).json()
+    assert high["allowed"] is True
+    assert "threshold" in high["reason"].lower()
+
+    no_package = student_client.get("/api/student/offer-policy").json()
+    assert no_package["allowed"] is False
+    assert "could not be read" in no_package["reason"].lower()
+
+    # A student whose roll number is not in the register gets a clear answer
+    # instead of a misleading pass or a 404.
+    registered = client.post(
+        "/api/auth/student/register",
+        json={
+            "email": "unlinked@college.edu",
+            "password": "studentpass",
+            "name": "Unlinked Student",
+            "roll_number": "1RV21CS999",
+            "branch": "CSE",
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    token = client.post(
+        "/api/auth/student/login",
+        json={"email": "unlinked@college.edu", "password": "studentpass"},
+    ).json()["access_token"]
+    other = TestClient(app)
+    other.headers.update({"Authorization": f"Bearer {token}"})
+
+    unlinked = other.get(
+        "/api/student/offer-policy", params={"package": "12 LPA"}
+    )
+    assert unlinked.status_code == 200, unlinked.text
+    assert unlinked.json()["register_linked"] is False
+    assert unlinked.json()["allowed"] is True
+    assert "not linked" in unlinked.json()["reason"].lower()
+
+
 def test_drive_apply_respects_one_offer_policy(client, student_client):
     _set_policy(client)
     _create_approved_offer(client, student_client, "Acme Corp", "SDE", "8 LPA")
