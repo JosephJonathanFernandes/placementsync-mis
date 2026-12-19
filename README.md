@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-168%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-174%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -61,7 +61,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (163 locally, 168 in CI) |
+| Tests | pytest (169 locally, 174 in CI) |
 
 ## Project structure
 
@@ -80,7 +80,7 @@ placement-sync/
 │   │                         # offer_policy, student_link
 │   ├── alembic/              # migration environment + versions/
 │   ├── alembic.ini
-│   ├── tests/                # 163 local tests (168 in CI)
+│   ├── tests/                # 169 local tests (174 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -175,11 +175,18 @@ lives on another host).
 
 ### 4. First sign-in
 
-1. Open `http://localhost:5173/login` and **register the first account** — the
-   first registered user becomes the admin (the API allows bootstrap registration
-   only while no user exists).
-2. Students register themselves at `/student/login`.
-3. Until an officer verifies a student's roll number in **Verification → Student
+1. Create the first admin account with `POST /api/auth/register` (for example
+   from Swagger at `http://localhost:8000/docs`):
+   `{"username": "...", "email": "...", "password": "...", "role": "admin"}`.
+   The first registered user always becomes the admin and needs no token.
+   After that, `POST /api/auth/register` requires an admin's bearer token (in
+   Swagger, sign in, then use **Authorize** with the token) to add further
+   accounts; listing, updating and deleting accounts uses the admin-only
+   `/api/auth/users` endpoints.
+2. Open `http://localhost:5173/login` and sign in with that username **or**
+   email address and password.
+3. Students register themselves at `/student/login`.
+4. Until an officer verifies a student's roll number in **Verification → Student
    accounts**, that student can browse drives but cannot submit a placement.
 
 ## Running the tests
@@ -189,9 +196,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**168 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, migration integrity (including the audit backfill and Phase 24 defaults) and PostgreSQL compatibility.
+**174 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, username-or-email staff login, admin-gated staff registration, WebSocket notification handshakes and verification events, migration integrity (including the audit backfill and Phase 24 defaults) and PostgreSQL compatibility.
 
-Locally the suite reports `163 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 168 run there.
+Locally the suite reports `169 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 174 run there.
 
 ## Changing the schema
 
@@ -378,7 +385,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 22 - Alembic migrations, startup schema verification, drift guard in tests (125 tests)
 - [x] Phase 23 - Student roster master data + import, institution report pack + public stats, tamper-evident audit hash chain (153 tests)
 - [x] Phase 24 - Offer lifecycle tracking, one-offer / dream-offer policy with audited overrides, offer analytics + deadlines (166 tests)
-- [x] Phase 25 - Policy-aware verification dialogs, live student policy preview, dashboard command center, responsive navigation and notification UX (168 tests)
+- [x] Phase 25 - Policy-aware verification dialogs, live student policy preview, dashboard command center, responsive navigation and notification UX (174 tests)
 
 ### Verified-not-stubbed
 

@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,7 @@ from app.schemas.student_user import (
     SubmissionOut,
     VerificationResult,
 )
+from app.services.notification_service.service import notify_verification_event
 from app.services.offer_policy import (
     apply_offer_status,
     evaluate_offer,
@@ -314,6 +315,7 @@ def delete_placement(
 def create_submission(
     current_user: StudentUserDep,
     submission: SubmissionCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> SubmissionOut:
     """Create a pending placement record.
@@ -399,6 +401,12 @@ def create_submission(
         current_user.email,
         submission.company_name,
         submission.job_role,
+    )
+    background_tasks.add_task(
+        notify_verification_event,
+        "new_submission",
+        f"New submission awaiting verification: {current_user.name} at {submission.company_name}",
+        record_id=record.id,
     )
     return _serialise_submission(record)
 

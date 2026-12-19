@@ -1,8 +1,8 @@
 """Authentication routes (Phase 7).
 
 User authentication:
-    POST   /api/auth/register       - Create a new user (admin only, or first user)
-    POST   /api/auth/login          - Login with username/password, returns JWT
+    POST   /api/auth/register       - Create a user (first user bootstraps admin; afterwards admin only)
+    POST   /api/auth/login          - Login with username or email/password, returns JWT
     POST   /api/auth/logout         - Logout (client clears token)
     GET    /api/auth/me             - Get current user info
     GET    /api/auth/users          - List all users (admin only)
@@ -23,11 +23,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import func
 
 from app.api.deps import (
     CurrentUser,
     StudentUserDep,
     get_current_user,
+    get_optional_staff_user,
     require_admin,
     require_placement_officer,
 )
@@ -79,9 +81,30 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 )
 def register_user(
     user_in: UserCreate,
+    caller: User | None = Depends(get_optional_staff_user),
     db: Session = Depends(get_db),
 ) -> Any:
-    """Register a new user. If no users exist, the first user becomes admin."""
+    """Create a staff account.
+
+    Bootstrap: while no staff accounts exist, the first caller becomes the
+    admin without authenticating. After that, creating any account (admin or
+    not) requires an existing admin's bearer token; otherwise anyone on the
+    network could mint themselves an officer/viewer login.
+    """
+    user_count = db.query(User).count()
+    if user_count > 0:
+        if caller is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Only existing admins can create users",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        if not caller.is_admin():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only existing admins can create users",
+            )
+
     existing = db.query(User).filter(User.username == user_in.username).first()
     if existing:
         raise HTTPException(
@@ -95,13 +118,7 @@ def register_user(
             detail="Email already registered",
         )
 
-    user_count = db.query(User).count()
     role = "admin" if user_count == 0 else user_in.role
-    if user_count > 0 and role == "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only existing admins can create admin users",
-        )
 
     user = User(
         username=user_in.username,
@@ -120,11 +137,24 @@ def register_user(
 @router.post(
     "/login",
     response_model=Token,
-    summary="Login with username/password, returns JWT access token",
+    summary="Login with username or email and password, returns JWT access token",
 )
 def login(user_in: LoginRequest, db: Session = Depends(get_db)) -> Token:
-    """Authenticate a user and return a JWT access token."""
-    user = db.query(User).filter(User.username == user_in.username).first()
+    """Authenticate a staff user by username or email address.
+
+    The login form labels the field "Username or email": usernames are not
+    required to be email-shaped, and people also naturally type the address
+    on their account. Look up the exact username first, then fall back to a
+    case-insensitive email match.
+    """
+    identifier = user_in.username.strip()
+    user = db.query(User).filter(User.username == identifier).first()
+    if user is None:
+        user = (
+            db.query(User)
+            .filter(func.lower(User.email) == identifier.lower())
+            .first()
+        )
     if not user or not verify_password(user_in.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

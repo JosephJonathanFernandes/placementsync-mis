@@ -22,7 +22,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import PlacementOfficerUser
@@ -31,6 +31,7 @@ from app.core.logging import logger
 from app.models.audit_log import AuditLog
 from app.models.placement_record import PlacementRecord
 from app.models.student_user import OfferLetter, StudentUser
+from app.services.notification_service.service import notify_verification_event
 from app.services.offer_policy import evaluate_offer
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
@@ -140,6 +141,7 @@ def list_submissions(
 def approve_submission(
     current_user: PlacementOfficerUser,
     record_id: int,
+    background_tasks: BackgroundTasks,
     override: bool = Query(
         False, description="Approve despite the one-offer policy (reason required)"
     ),
@@ -208,6 +210,15 @@ def approve_submission(
     logger.info(
         "Submission %s approved by %s", record_id, current_user.username
     )
+    student_name = record.student.name if record.student else "A student"
+    company_name = record.company.name if record.company else "a company"
+    background_tasks.add_task(
+        notify_verification_event,
+        "submission_approved",
+        f"Submission approved: {student_name} at {company_name}"
+        + (" (policy override)" if policy_blocked else ""),
+        record_id=record.id,
+    )
     return {
         "message": "Submission approved and added to the official register",
         "record": _submission_payload(record),
@@ -221,6 +232,7 @@ def approve_submission(
 def reject_submission(
     current_user: PlacementOfficerUser,
     record_id: int,
+    background_tasks: BackgroundTasks,
     reason: str | None = Query(None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -254,6 +266,14 @@ def reject_submission(
     db.commit()
 
     logger.info("Submission %s rejected by %s", record_id, current_user.username)
+    student_name = record.student.name if record.student else "A student"
+    company_name = record.company.name if record.company else "a company"
+    background_tasks.add_task(
+        notify_verification_event,
+        "submission_rejected",
+        f"Submission rejected: {student_name} at {company_name}",
+        record_id=record.id,
+    )
     return {"message": "Submission rejected"}
 
 

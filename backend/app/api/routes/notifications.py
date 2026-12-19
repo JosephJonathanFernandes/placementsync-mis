@@ -14,6 +14,7 @@ from typing import Dict, Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
 from jose import JWTError, jwt
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -24,28 +25,33 @@ from app.services.notification_service.service import manager
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
 
-async def get_current_user_ws(
-    websocket: WebSocket,
-    token: str | None = Query(default=None),
-    db=Depends(__import__("app.core.database", fromlist=["get_session_factory"]).get_session_factory),
-) -> User | None:
-    """Authenticate WebSocket connection using JWT token from query parameter."""
+def _decode_ws_token(token: str | None) -> int | None:
+    """Return the user id from a WebSocket query token, or None if invalid."""
     if not token:
-        await websocket.close(code=4001, reason="Missing authentication token")
         return None
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
-        user_id: int | None = payload.get("user_id")
-        if user_id is None:
-            await websocket.close(code=4001, reason="Invalid token")
-            return None
     except JWTError:
-        await websocket.close(code=4001, reason="Invalid token")
         return None
+    user_id = payload.get("user_id")
+    return user_id if isinstance(user_id, int) else None
 
+
+def get_current_user_ws(
+    websocket: WebSocket,
+    token: str | None,
+    db: Session,
+) -> User | None:
+    """Authenticate a WebSocket connection using the JWT query parameter.
+
+    Rejected handshakes are closed before accepting (a denial), so an
+    unauthenticated socket never reaches the connection manager.
+    """
+    user_id = _decode_ws_token(token)
+    if user_id is None:
+        return None
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
-        await websocket.close(code=4001, reason="User not found or inactive")
         return None
     return user
 
@@ -54,11 +60,12 @@ async def get_current_user_ws(
 async def websocket_endpoint(
     websocket: WebSocket,
     token: str | None = Query(default=None),
-    db=Depends(__import__("app.core.database", fromlist=["get_session_factory"]).get_session_factory),
+    db: Session = Depends(get_db),
 ) -> None:
     """WebSocket endpoint for real-time notifications."""
-    user = await get_current_user_ws(websocket, token, db)
+    user = get_current_user_ws(websocket, token, db)
     if user is None:
+        await websocket.close(code=4001, reason="Invalid or inactive user token")
         return
 
     await manager.connect(websocket, user.id, {"username": user.username, "role": user.role})

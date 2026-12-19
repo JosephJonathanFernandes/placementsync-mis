@@ -9,8 +9,8 @@ Manages WebSocket connections for real-time notifications:
 
 from __future__ import annotations
 
-import json
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, Set
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -80,7 +80,7 @@ async def notify_new_extraction(user_id: int, result_id: int, company: str, stud
             "company": company,
             "student_count": student_count,
             "message": f"New extraction result ready: {company} ({student_count} students)",
-            "timestamp": __import__("datetime").datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
         user_id,
     )
@@ -95,7 +95,7 @@ async def notify_approval(user_id: int, record_id: int, company: str, student_na
             "company": company,
             "student_name": student_name,
             "message": f"Placement record approved: {student_name} at {company}",
-            "timestamp": __import__("datetime").datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
         user_id,
     )
@@ -109,7 +109,7 @@ async def notify_rejection(user_id: int, result_id: int, company: str) -> None:
             "result_id": result_id,
             "company": company,
             "message": f"Extraction result rejected: {company}",
-            "timestamp": __import__("datetime").datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
         user_id,
     )
@@ -124,9 +124,27 @@ async def notify_polling_complete(user_id: int, fetched: int, stored: int, resul
             "stored": stored,
             "results": results,
             "message": f"Email polling complete: {stored} new emails, {results} results ready",
-            "timestamp": __import__("datetime").datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
         user_id,
+    )
+
+
+async def notify_verification_event(
+    event: str, message: str, **details: Any
+) -> None:
+    """Broadcast a verification-queue event to connected staff clients.
+
+    Sent as a background task right after the database commit, so clients are
+    only told about changes that were actually saved.
+    """
+    await manager.broadcast(
+        {
+            "type": event,
+            "message": message,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            **details,
+        }
     )
 
 
@@ -137,9 +155,7 @@ async def notify_system_alert(message: str, level: str = "info") -> None:
             "type": "system_alert",
             "level": level,
             "message": message,
-            "timestamp": __import__("datetime").datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
 
-
-from datetime import timezone

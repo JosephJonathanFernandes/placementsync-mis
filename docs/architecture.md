@@ -283,7 +283,7 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 153 tests** — 148 locally, plus 5 live PostgreSQL checks that skip
+**Total: 174 tests** — 169 locally, plus 5 live PostgreSQL checks that skip
 without a server and run in CI
 
 Phase 21 test files:

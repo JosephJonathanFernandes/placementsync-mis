@@ -6,7 +6,7 @@ import { Panel } from "@/components/Panel";
 import { Mail } from "lucide-react";
 
 export function Login() {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -17,7 +17,7 @@ export function Login() {
     setLoading(true);
     setError("");
     try {
-      const res = await authService.login({ username: email, password });
+      const res = await authService.login({ username: identifier.trim(), password });
       setToken(res.data.access_token);
       navigate("/");
     } catch (err: any) {
@@ -44,14 +44,19 @@ export function Login() {
         )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium text-gray-700">
-              Email
+            <label className="text-sm font-medium text-gray-700" htmlFor="staff-login-identifier">
+              Username or email
             </label>
             <input
-              type="email"
+              id="staff-login-identifier"
+              type="text"
               className="input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="e.g. priya.officer or priya.officer@college.edu"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
               required
             />
           </div>
