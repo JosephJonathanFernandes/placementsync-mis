@@ -9,8 +9,8 @@ deterministic rules — never add an external AI/LLM API call.
 
 - `backend/app/` — `api/routes/` (22 routers), `api/deps.py` (auth), `schemas/`,
   `models/`, `services/` (classification, extraction, Gmail, Excel, policy,
-  notifications), `core/` (config, database, migrations, security).
-- `backend/alembic/` — migrations; current head is `b7c1e4a92f30`.
+  notifications, reminders), `core/` (config, database, migrations, security).
+- `backend/alembic/` — migrations; current head is `d4f2a8c1b6e9`.
 - `backend/tests/` — pytest suite; `conftest.py` pins a SQLite test database.
 - `frontend/src/` — `pages/` (18), `components/`, `services/api.ts` (all HTTP),
   `types/index.ts`, `hooks/`.
@@ -29,10 +29,10 @@ cd backend
 ..\.venv\Scripts\python.exe -m pytest tests/ -q --no-header
 ```
 
-- Local suite: `169 passed, 5 skipped`. The 5 live PostgreSQL tests need
+- Local suite: `174 passed, 5 skipped`. The 5 live PostgreSQL tests need
   `TEST_DATABASE_URL` (CI value:
   `postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test`),
-  which makes all 174 run.
+  which makes all 179 run.
 - Migrations: `..\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "..."`,
   `... -m alembic upgrade head`, `... -m alembic check`.
 - Schema drift check:
@@ -70,7 +70,7 @@ Docker (repo root, root `.env`): `docker compose up -d --build`.
    student JWTs are not interchangeable.
 7. **Keep claims true.** Test counts live in `README.md`,
    `docs/architecture.md`, and `docs/deployment.md`. Update them only after a
-   real run, and distinguish local (169 + 5 skipped) from CI (174).
+   real run, and distinguish local (174 + 5 skipped) from CI (179).
 
 ## Where to look next
 

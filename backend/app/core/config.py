@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_use_tls: bool = True
 
+    # Deadline reminder scanner (Phase 26). Times are local server time.
+    reminders_enabled: bool = True
+    reminder_hour: int = 8
+    reminder_minute: int = 0
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

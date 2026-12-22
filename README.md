@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-174%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-179%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -36,6 +36,7 @@ Around that core sits the placement-office workflow:
 18. **Tamper-evident audit chain** — every audit entry is chained to the previous one with SHA-256 (`prev_hash` / `entry_hash`). The Audit Log page verifies the chain and names the first entry that was modified, deleted, inserted or reordered.
 19. **Offer lifecycle & one-offer policy** — every approved record moves through `offered → accepted / declined / joined / revoked`. Students accept or decline their own offers in the portal; officers can update any offer in **Offers & Policy**. An opt-in one-offer policy blocks a second active offer unless it clears a dream-offer threshold or delta (checked on student submission, drive application and re-checked at approval, where an officer can override with an audited reason). Offer analytics cover status counts, student-based acceptance/joining rates, branch and company breakdowns and upcoming deadlines, and flow into the institution report, PDF pack and public stats.
 20. **Policy-aware workflow & responsive console** — the verification queue flags policy-blocked submissions before an officer clicks Approve, opens an override dialog with a required audit reason (and a reject dialog with a reason instead of a hardcoded string), and students get a live one-offer policy check while filling the submission form. The dashboard adds quick actions and upcoming offer deadlines; the app shell groups navigation, works on phones with a slide-over menu, and has a toggleable notifications panel with empty state.
+21. **Persistent notifications & deadline reminders** — notifications for both staff and students are stored in the database, so verification outcomes, offer responses, drive applications and offer-letter decisions survive reloads and disconnects. A daily scanner (with an officer-triggered run endpoint) creates deduplicated reminders for offer response deadlines and drive registration closings in 7-day, 3-day, 1-day, due-today and overdue bands; drive reminders go only to eligible verified students who have not applied. The staff bell and the student portal read the same inbox API with per-user scoping and read/unread state.
 
 ## Core principles
 
@@ -61,7 +62,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (169 locally, 174 in CI) |
+| Tests | pytest (174 locally, 179 in CI) |
 
 ## Project structure
 
@@ -80,7 +81,7 @@ placement-sync/
 │   │                         # offer_policy, student_link
 │   ├── alembic/              # migration environment + versions/
 │   ├── alembic.ini
-│   ├── tests/                # 169 local tests (174 in CI)
+│   ├── tests/                # 174 local tests (179 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -88,7 +89,7 @@ placement-sync/
 │   │   │                     # Drives, Offers, Analytics, InstitutionReport, Reports, Audit,
 │   │   │                     # Backup, Settings, PublicStats, StudentLogin, StudentPortal
 │   │   ├── components/       # Layout, Panel, Modal, OfferStatusBadge
-│   │   ├── hooks/            # useNotifications (WebSocket)
+│   │   ├── hooks/            # useNotifications (server inbox + WebSocket)
 │   │   ├── services/         # Axios clients (staff + student)
 │   │   └── types/            # TypeScript types
 │   └── package.json
@@ -120,7 +121,7 @@ placement-sync/
 | **Public stats** | `/stats` — unauthenticated page showing aggregate placement numbers and offer outcomes only |
 | **Backup** | Database & Excel backup download, restore instructions |
 | **Settings** | Academic year, Excel path, Gmail connection |
-| **Student portal** | `/student` — overview with accept/decline offer actions, submit placement, track applications, apply to drives, upload offer letters |
+| **Student portal** | `/student` — overview with accept/decline offer actions, submit placement, track applications, apply to drives, upload offer letters, and a notifications tab with unread counter |
 
 ## Quick start
 
@@ -196,9 +197,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**174 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, username-or-email staff login, admin-gated staff registration, WebSocket notification handshakes and verification events, migration integrity (including the audit backfill and Phase 24 defaults) and PostgreSQL compatibility.
+**179 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, username-or-email staff login, admin-gated staff registration, WebSocket notification handshakes and verification events, persistent notification inbox scoping/read state, deduplicated deadline reminders (offer bands, drive eligibility and applied-student exclusion), migration integrity (including the audit backfill, Phase 24 defaults and persistent notifications) and PostgreSQL compatibility.
 
-Locally the suite reports `169 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 174 run there.
+Locally the suite reports `174 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 179 run there.
 
 ## Changing the schema
 
@@ -277,6 +278,16 @@ A package that cannot be parsed is blocked when an active offer exists, because 
 
 **Dashboard and navigation.** The dashboard fetches offer analytics and verification counters alongside the placement stats (via `Promise.allSettled`, so a viewer without officer scope still sees stats) and adds quick-action cards and an **Offer deadlines** panel with the five soonest deadlines. The app shell groups navigation into Workflow / Records / Insights / System, adds a mobile slide-over menu with backdrop and route-close, fetches the signed-in user's username and role for the header chip, and turns notifications into a toggleable dropdown with an empty state, live status dot and **Mark all read**.
 
+### Persistent notifications and deadline reminders (Phase 26)
+
+**Durable inbox.** `notifications` rows belong to exactly one recipient — a staff user (`recipient_user_id`) or a portal student (`recipient_student_id`) — enforced by a check constraint. `GET /api/notifications` and `/unread-count` accept either token type and scope every query to the caller; `POST /api/notifications/{id}/read` and `/read-all` update only the caller's rows (another user's id returns 404). `POST /api/notifications/reminders/run` is officer-only and accepts an optional `as_of` ISO timestamp for previews/tests. A unique `dedupe_key` makes reminder scans idempotent.
+
+**What creates notifications.** Inside the same transaction as the event, the backend writes staff copies (excluding the acting officer) for new submissions, approvals/rejections, offer responses, uploaded/verified/rejected offer letters and drive applications, plus a student copy for approval, rejection, offer-letter verification/rejection and account verification. Because each officer gets their own row, read state is per person; the existing WebSocket event still triggers an immediate inbox refresh for connected staff, and the bell also polls once a minute so reminders created by the scheduler appear without a reload. Students have no WebSocket and poll the same endpoints from the portal.
+
+**Deadline scanner.** `app/services/reminder_service.py` checks approved offers still in `offered` status with an `offer_deadline`, and scheduled/ongoing drives with a `registration_end`. Each deadline maps to a band (`7d`, `3d`, `1d`, `today`, `overdue`) and each band notifies once per recipient. Offer reminders go to all active officers plus the linked portal student (matched by normalised roll number). Drive registration reminders are sent to the same officers and to verified, active students who satisfy the drive's branch/year/CGPA rules and have not applied; an overdue drive notifies staff only. The scanner runs daily at `REMINDER_HOUR:REMINDER_MINUTE` (default 08:00 local server time) and once at startup through APScheduler; set `REMINDERS_ENABLED=false` to disable it. The student portal gets a Notifications tab with an unread badge and per-item/mark-all read actions.
+
+**Migration.** `d4f2a8c1b6e9` creates `notifications` with its recipient check constraint, dedupe unique constraint and inbox indexes. There is no backfill.
+
 ## Gmail OAuth setup (Phase 2+)
 
 1. Create a Google Cloud project and OAuth 2.0 credentials (Web application).
@@ -326,6 +337,12 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `PUT` | `/api/students/{id}` | Update student master data (officer only) |
 | `GET` | `/api/analytics/institution` | Institution-wide cohort report (officer only) |
 | `GET` | `/api/analytics/offers` | Offer lifecycle analytics and deadlines (officer only) |
+| `GET` | `/api/notifications` | My durable notifications (staff or student token) |
+| `GET` | `/api/notifications/unread-count` | My unread notification count |
+| `POST` | `/api/notifications/{id}/read` | Mark one of my notifications read |
+| `POST` | `/api/notifications/read-all` | Mark all of my notifications read |
+| `POST` | `/api/notifications/reminders/run` | Run the deadline reminder scan now (officer only; optional `as_of`) |
+| `WS` | `/api/notifications/ws?token=...` | Real-time staff event stream |
 | `GET` | `/api/public/placement-stats` | Public aggregate-only placement stats (no auth) |
 | `POST` | `/api/auth/student/register` | Create a student portal account |
 | `POST` | `/api/auth/student/login` | Student sign-in (returns a student-typed JWT) |
@@ -386,6 +403,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 23 - Student roster master data + import, institution report pack + public stats, tamper-evident audit hash chain (153 tests)
 - [x] Phase 24 - Offer lifecycle tracking, one-offer / dream-offer policy with audited overrides, offer analytics + deadlines (166 tests)
 - [x] Phase 25 - Policy-aware verification dialogs, live student policy preview, dashboard command center, responsive navigation and notification UX (174 tests)
+- [x] Phase 26 - Persistent staff/student notifications, durable inbox API, daily offer and drive deadline reminders, student notifications tab (179 tests)
 
 ### Verified-not-stubbed
 

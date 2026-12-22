@@ -1,12 +1,9 @@
-import { useEffect, useState, useCallback, useRef } from "react";
-import { getToken } from "@/services/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getToken, notificationService } from "@/services/api";
+import type { NotificationItem } from "@/types";
 
-interface NotificationMessage {
-  type: string;
-  message?: string;
-  timestamp?: string;
-  [key: string]: any;
-}
+/** How often the bell refreshes its inbox when no socket event arrives. */
+const POLL_INTERVAL_MS = 60_000;
 
 /**
  * Resolve the notification WebSocket URL.
@@ -34,11 +31,33 @@ function resolveSocketUrl(token: string): string {
   return `${protocol}//${window.location.host}/api/notifications/ws?token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * Server-backed notification inbox for staff.
+ *
+ * The WebSocket stays as the low-latency signal (a queue event triggers an
+ * immediate refetch), but the source of truth is `GET /api/notifications`.
+ * Reloading the page or losing the socket no longer drops unread reminders.
+ */
 export function useNotifications() {
-  const [notifications, setNotifications] = useState<NotificationMessage[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [connected, setConnected] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!getToken()) return;
+    try {
+      const [listResponse, countResponse] = await Promise.all([
+        notificationService.list({ limit: 50 }),
+        notificationService.unreadCount(),
+      ]);
+      setNotifications(listResponse.data);
+      setUnreadCount(countResponse.data.unread);
+    } catch {
+      // Keep the last known inbox on a transient network error; the next
+      // poll or socket event will try again.
+    }
+  }, []);
 
   useEffect(() => {
     const token = getToken();
@@ -46,19 +65,26 @@ export function useNotifications() {
 
     let closedByUs = false;
     let retryTimer: number | undefined;
+    const pollTimer = window.setInterval(refresh, POLL_INTERVAL_MS);
+
+    refresh();
 
     const connect = () => {
       const socket = new WebSocket(resolveSocketUrl(token));
       socketRef.current = socket;
 
-      socket.onopen = () => setConnected(true);
+      socket.onopen = () => {
+        setConnected(true);
+        // Catch anything that arrived while the socket was down.
+        refresh();
+      };
 
       socket.onmessage = (event) => {
         try {
-          const message: NotificationMessage = JSON.parse(event.data);
+          const message = JSON.parse(event.data);
           if (message.type === "pong") return;
-          setNotifications((prev) => [message, ...prev].slice(0, 50));
-          setUnreadCount((prev) => prev + 1);
+          // Any server event means the durable inbox may have changed.
+          refresh();
         } catch (err) {
           console.error("Failed to parse WebSocket message:", err);
         }
@@ -83,15 +109,40 @@ export function useNotifications() {
     return () => {
       closedByUs = true;
       if (retryTimer) window.clearTimeout(retryTimer);
+      window.clearInterval(pollTimer);
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, []);
+  }, [refresh]);
 
-  const markAsRead = useCallback(() => {
-    setUnreadCount(0);
-    setNotifications([]);
-  }, []);
+  const markOneAsRead = useCallback(
+    async (id: number) => {
+      const target = notifications.find((item) => item.id === id);
+      if (!target || target.is_read) return;
+      try {
+        const { data } = await notificationService.markRead(id);
+        setNotifications((prev) =>
+          prev.map((item) => (item.id === id ? data : item)),
+        );
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      } catch {
+        refresh();
+      }
+    },
+    [notifications, refresh],
+  );
+
+  const markAllAsRead = useCallback(async () => {
+    try {
+      await notificationService.markAllRead();
+      setUnreadCount(0);
+      setNotifications((prev) =>
+        prev.map((item) => ({ ...item, is_read: true })),
+      );
+    } catch {
+      refresh();
+    }
+  }, [refresh]);
 
   const sendPing = useCallback(() => {
     if (socketRef.current?.readyState === WebSocket.OPEN) {
@@ -103,7 +154,9 @@ export function useNotifications() {
     notifications,
     unreadCount,
     connected,
-    markAsRead,
+    refresh,
+    markOneAsRead,
+    markAllAsRead,
     sendPing,
   };
 }

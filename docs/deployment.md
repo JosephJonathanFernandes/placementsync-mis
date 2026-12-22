@@ -205,6 +205,7 @@ Current revisions:
 | `633bd8952f2e` | Initial schema (all tables) |
 | `9d2b66ed5521` | Phase 23: roster master fields on `students`; `prev_hash`/`entry_hash` on `audit_logs` with a backfill for existing audit rows |
 | `b7c1e4a92f30` | Phase 24: `placement_policies` singleton table; offer lifecycle columns on `placement_records` (`offer_status` defaults to `offered` for existing rows) |
+| `d4f2a8c1b6e9` | Phase 26: `notifications` table (single-recipient check constraint, unique `dedupe_key`, inbox indexes) |
 
 Notes on the Phase 23 revision:
 
@@ -231,9 +232,15 @@ Notes on the Phase 24 revision:
   `alembic upgrade head --sql` remains usable for reviewing the DDL.
 
 Phase 25 (policy-aware verification, student policy preview, dashboard command
-center, responsive navigation) adds **no migration**: `head` stays at
-`b7c1e4a92f30`. Deploying it is a code-only upgrade; the frontend must be
-rebuilt (`npm run build`) alongside the backend.
+center, responsive navigation) added **no migration**; it was a code-only
+upgrade from `b7c1e4a92f30`.
+
+Phase 26 (persistent notifications and deadline reminders) adds
+`d4f2a8c1b6e9`, which creates the `notifications` table. There is no backfill;
+existing rows are untouched. Deploy the backend (which runs `alembic upgrade
+head` on startup when `AUTO_MIGRATE=true`, or run it yourself) and rebuild the
+frontend (`npm run build`). The reminder scanner starts automatically after
+migration; set `REMINDERS_ENABLED=false` to deploy without it.
 
 ### Existing databases (created before migrations existed)
 
@@ -276,6 +283,9 @@ fails — which is exactly how this class of bug used to reach production.
 | `GOOGLE_REDIRECT_URI` | No | `http://localhost:8000/api/auth/gmail/callback` | OAuth redirect URI |
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend URL for OAuth redirects |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_USE_TLS` | No | empty / `587` / — / — / `true` | Outbound selection/offer notifications |
+| `REMINDERS_ENABLED` | No | `true` | Run the daily offer/drive deadline reminder scanner (and its immediate startup scan) |
+| `REMINDER_HOUR` | No | `8` | Local server hour (0–23) of the daily reminder scan |
+| `REMINDER_MINUTE` | No | `0` | Minute (0–59) of the daily reminder scan |
 | `LOG_LEVEL` | No | `INFO` | Logging level |
 | `LOG_FILE` | No | `./logs/placement_sync.log` | Log file path |
 
@@ -302,7 +312,7 @@ GitHub Actions runs on every push to `main`:
 
 - **Backend**: installs dependencies, applies every migration to the PostgreSQL
   service, downgrades back to base, re-applies, asserts the result matches the
-  models, then runs the **153** tests — the 148-test SQLite suite plus 5 live
+  models, then runs the **179** tests — the 174-test SQLite suite plus 5 live
   PostgreSQL checks against `postgres:15-alpine` (`TEST_DATABASE_URL`)
 - **Frontend**: installs dependencies, runs `tsc` type-check and a production build
 

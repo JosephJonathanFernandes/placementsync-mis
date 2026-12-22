@@ -1,28 +1,162 @@
-"""WebSocket notification routes (Phase 9).
+"""Notification routes: durable inbox REST API plus the live WebSocket (Phase 26).
 
-WebSocket endpoint for real-time notifications:
-- New extraction results ready for review
-- Placement records approved/rejected
-- Gmail polling results
-- System alerts
+Staff and students share the inbox endpoints. ``AnyUser`` resolves either token
+type and every query is scoped to the caller's own recipient column, so a
+student token can never read or mark a staff notification (or another
+student's). The WebSocket remains staff-only; students pick up new entries when
+the portal polls the REST endpoints.
+
+Endpoints:
+    GET  /api/notifications                    - List my notifications
+    GET  /api/notifications/unread-count       - Unread counter
+    POST /api/notifications/{id}/read          - Mark one as read
+    POST /api/notifications/read-all           - Mark every unread entry as read
+    POST /api/notifications/reminders/run      - Run the reminder scan (officer)
+    WS   /api/notifications/ws                 - Real-time staff events
 """
 
 from __future__ import annotations
 
 import json
-from typing import Dict, Any
+from datetime import datetime, timezone
+from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.api.deps import Actor, AnyUser, PlacementOfficerUser
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.logging import logger
+from app.models.notification import Notification
 from app.models.user import User
 from app.services.notification_service.service import manager
+from app.services.notification_service.store import (
+    mark_read,
+    serialize_notification,
+)
+from app.services.reminder_service import generate_reminders
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
+
+
+# ---------------------------------------------------------------------------
+# REST inbox
+# ---------------------------------------------------------------------------
+
+
+def _scoped_query(db: Session, actor: Actor):
+    query = db.query(Notification)
+    if actor.is_student:
+        return query.filter(Notification.recipient_student_id == actor.user.id)
+    return query.filter(Notification.recipient_user_id == actor.user.id)
+
+
+@router.get("", summary="List my notifications (staff or student)")
+def list_notifications(
+    current_user: AnyUser,
+    unread_only: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    query = _scoped_query(db, current_user)
+    if unread_only:
+        query = query.filter(Notification.is_read.is_(False))
+    rows = (
+        query.order_by(Notification.created_at.desc(), Notification.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return [serialize_notification(row) for row in rows]
+
+
+@router.get("/unread-count", summary="Count my unread notifications")
+def unread_count(
+    current_user: AnyUser,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    count = (
+        _scoped_query(db, current_user)
+        .filter(Notification.is_read.is_(False))
+        .with_entities(func.count(Notification.id))
+        .scalar()
+    )
+    return {"unread": int(count or 0)}
+
+
+@router.post("/read-all", summary="Mark all of my notifications as read")
+def mark_all_read(
+    current_user: AnyUser,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    updated = (
+        _scoped_query(db, current_user)
+        .filter(Notification.is_read.is_(False))
+        .update(
+            {
+                Notification.is_read: True,
+                Notification.read_at: datetime.now(timezone.utc),
+            },
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    return {"updated": int(updated or 0), "unread": 0}
+
+
+@router.post(
+    "/reminders/run",
+    summary="Run the offer/drive deadline reminder scan now (placement officer only)",
+)
+def run_reminders(
+    current_user: PlacementOfficerUser,
+    as_of: datetime | None = Query(
+        None,
+        description=(
+            "Evaluate deadlines against this timestamp instead of now "
+            "(ISO 8601; useful for testing and back-dated previews)"
+        ),
+    ),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    summary = generate_reminders(db, as_of=as_of)
+    db.commit()
+    logger.info(
+        "Reminder scan by %s: created=%d (offers=%d, drives=%d)",
+        current_user.username,
+        summary["created"],
+        summary["offer_reminders"],
+        summary["drive_reminders"],
+    )
+    return summary
+
+
+@router.post("/{notification_id}/read", summary="Mark one of my notifications as read")
+def mark_notification_read(
+    current_user: AnyUser,
+    notification_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    notification = (
+        _scoped_query(db, current_user)
+        .filter(Notification.id == notification_id)
+        .first()
+    )
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    mark_read(notification)
+    db.commit()
+    db.refresh(notification)
+    return serialize_notification(notification)
+
+
+# ---------------------------------------------------------------------------
+# WebSocket (staff real-time events)
+# ---------------------------------------------------------------------------
 
 
 def _decode_ws_token(token: str | None) -> int | None:
@@ -79,7 +213,8 @@ async def websocket_endpoint(
                 if msg_type == "ping":
                     await websocket.send_json({"type": "pong"})
                 elif msg_type == "mark_read":
-                    # Mark notification as read
+                    # Client-side inbox updates go through the REST endpoint;
+                    # acknowledge old clients without touching the database.
                     notification_id = msg.get("notification_id")
                     logger.info("User %d marked notification %s as read", user.id, notification_id)
             except json.JSONDecodeError:

@@ -52,6 +52,7 @@ from app.schemas.student_user import (
     VerificationResult,
 )
 from app.services.notification_service.service import notify_verification_event
+from app.services.notification_service.store import notify_staff
 from app.services.offer_policy import (
     apply_offer_status,
     evaluate_offer,
@@ -386,6 +387,18 @@ def create_submission(
         approval_status="pending",
     )
     db.add(record)
+    notify_staff(
+        db,
+        category="verification",
+        event_type="new_submission",
+        title=f"New submission: {current_user.name} at {submission.company_name}",
+        message=(
+            f"{current_user.name} ({current_user.roll_number}) submitted a "
+            f"placement at {submission.company_name} "
+            f"({submission.job_role or 'role not set'}) awaiting verification."
+        ),
+        link="/verification",
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -547,6 +560,19 @@ def respond_to_offer(
         note=payload.note,
         action="student_offer_response",
     )
+    company_name = record.company.name if record.company else "a company"
+    notify_staff(
+        db,
+        category="offer",
+        event_type="student_offer_response",
+        title=f"Offer {decision}: {current_user.name} at {company_name}",
+        message=(
+            f"{current_user.name} ({current_user.roll_number}) {decision} the "
+            f"{company_name} offer"
+            + (f". Note: {payload.note.strip()}" if (payload.note or "").strip() else ".")
+        ),
+        link="/offers",
+    )
     db.commit()
     db.refresh(record)
 
@@ -613,6 +639,17 @@ def upload_offer_letter(
         verification_code=verification_code,
     )
     db.add(offer_letter)
+    notify_staff(
+        db,
+        category="verification",
+        event_type="offer_letter_uploaded",
+        title=f"Offer letter uploaded: {current_user.name}",
+        message=(
+            f"{current_user.name} ({current_user.roll_number}) uploaded an offer "
+            f"letter for {company_name} and it is awaiting verification."
+        ),
+        link="/verification",
+    )
     db.commit()
     db.refresh(offer_letter)
 

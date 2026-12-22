@@ -94,6 +94,8 @@ app = FastAPI(
     * **Institution Reports**: NAAC/NIRF-style cohort report, PDF export and public aggregate stats
     * **Tamper-evident Audit**: SHA-256 hash chain over every audit entry with `/api/audit/verify`
     * **Offer Lifecycle**: one-offer / dream-offer policy, student accept/decline, offer analytics
+    * **Persistent Notifications**: durable staff/student inbox with read state and live WebSocket refresh
+    * **Deadline Reminders**: daily deduplicated offer and drive-registration reminders
 
     ## Authentication
 
@@ -108,7 +110,7 @@ app = FastAPI(
 
     Open an issue on GitHub for bugs or feature requests.
     """,
-    version="1.0.0-phase24",
+    version="1.0.0-phase26",
     contact={
         "name": "PlacementSync Support",
         "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/issues",
@@ -137,6 +139,7 @@ app = FastAPI(
         {"name": "analytics", "description": "Placement analytics and institution-wide reports"},
         {"name": "reports", "description": "PDF reports including the institution report pack"},
         {"name": "public", "description": "Unauthenticated aggregate placement statistics"},
+        {"name": "notifications", "description": "Durable staff/student inbox, read state and deadline reminders"},
     ],
 )
 
@@ -241,7 +244,7 @@ def custom_openapi():
         return app.openapi_schema
     openapi_schema = get_openapi(
         title="PlacementSync",
-        version="1.0.0-phase24",
+        version="1.0.0-phase26",
         description=app.description,
         routes=app.routes,
         servers=app.servers,

@@ -624,3 +624,30 @@ export interface InstitutionReport extends PlacementReportBase {
 }
 
 export interface PublicPlacementStats extends PlacementReportBase {}
+
+// ---------------------------------------------------------------------------
+// Persistent notifications (Phase 26)
+// ---------------------------------------------------------------------------
+
+export interface NotificationItem {
+  id: number;
+  audience: "staff" | "student";
+  category: string;
+  event_type: string;
+  title: string;
+  message: string;
+  link: string | null;
+  severity: string;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface ReminderRunSummary {
+  as_of: string;
+  created: number;
+  offer_reminders: number;
+  drive_reminders: number;
+  staff_notifications: number;
+  student_notifications: number;
+}

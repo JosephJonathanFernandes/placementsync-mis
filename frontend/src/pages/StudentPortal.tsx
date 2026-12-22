@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
   BadgeCheck,
+  Bell,
   Building2,
   CheckCircle2,
   Clock3,
@@ -14,10 +15,17 @@ import {
   XCircle,
 } from "lucide-react";
 import { OfferStatusBadge } from "@/components/OfferStatusBadge";
-import { driveService, getStudentToken, removeStudentSession, studentService } from "@/services/api";
+import {
+  driveService,
+  getStudentToken,
+  removeStudentSession,
+  studentNotificationService,
+  studentService,
+} from "@/services/api";
 import type {
   Drive,
   DriveApplication,
+  NotificationItem,
   OfferLetter,
   StudentDashboard,
   StudentPolicyCheck,
@@ -26,7 +34,13 @@ import type {
   TrackedApplication,
 } from "@/types";
 
-type Tab = "overview" | "submit" | "applications" | "drives" | "letters";
+type Tab =
+  | "overview"
+  | "submit"
+  | "applications"
+  | "drives"
+  | "letters"
+  | "notifications";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "overview", label: "Overview" },
@@ -34,6 +48,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "applications", label: "My applications" },
   { id: "drives", label: "Drives" },
   { id: "letters", label: "Offer letters" },
+  { id: "notifications", label: "Notifications" },
 ];
 
 export function StudentPortal() {
@@ -47,24 +62,51 @@ export function StudentPortal() {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [myApplications, setMyApplications] = useState<DriveApplication[]>([]);
   const [letters, setLetters] = useState<OfferLetter[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const [listRes, countRes] = await Promise.all([
+        studentNotificationService.list({ limit: 50 }),
+        studentNotificationService.unreadCount(),
+      ]);
+      setNotifications(listRes.data);
+      setUnreadNotifications(countRes.data.unread);
+    } catch {
+      // A later poll or the next full refresh will retry.
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [profileRes, dashboardRes, submissionsRes, officialRes, trackedRes, drivesRes, appsRes, lettersRes] =
-        await Promise.all([
-          studentService.profile(),
-          studentService.dashboard(),
-          studentService.submissions(),
-          studentService.officialRecords(),
-          studentService.tracked(),
-          driveService.studentOpen(),
-          driveService.myApplications(),
-          studentService.offerLetters(),
-        ]);
+      const [
+        profileRes,
+        dashboardRes,
+        submissionsRes,
+        officialRes,
+        trackedRes,
+        drivesRes,
+        appsRes,
+        lettersRes,
+        notificationsRes,
+        unreadRes,
+      ] = await Promise.all([
+        studentService.profile(),
+        studentService.dashboard(),
+        studentService.submissions(),
+        studentService.officialRecords(),
+        studentService.tracked(),
+        driveService.studentOpen(),
+        driveService.myApplications(),
+        studentService.offerLetters(),
+        studentNotificationService.list({ limit: 50 }),
+        studentNotificationService.unreadCount(),
+      ]);
       setProfile(profileRes.data);
       setDashboard(dashboardRes.data);
       setSubmissions(submissionsRes.data);
@@ -73,6 +115,8 @@ export function StudentPortal() {
       setDrives(drivesRes.data);
       setMyApplications(appsRes.data);
       setLetters(lettersRes.data);
+      setNotifications(notificationsRes.data);
+      setUnreadNotifications(unreadRes.data.unread);
     } catch (err: any) {
       if (err?.response?.status !== 401) {
         setError("Could not load your portal. Try refreshing the page.");
@@ -89,6 +133,42 @@ export function StudentPortal() {
     }
     refresh();
   }, [navigate, refresh]);
+
+  // Students have no WebSocket; poll their durable inbox while the portal is
+  // open so deadline reminders and verification outcomes show up promptly.
+  useEffect(() => {
+    if (!getStudentToken()) return;
+    const timer = window.setInterval(() => {
+      void refreshNotifications();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [refreshNotifications]);
+
+  const markNotificationRead = async (id: number) => {
+    const target = notifications.find((item) => item.id === id);
+    if (!target || target.is_read) return;
+    try {
+      const { data } = await studentNotificationService.markRead(id);
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === id ? data : item)),
+      );
+      setUnreadNotifications((prev) => Math.max(0, prev - 1));
+    } catch {
+      void refreshNotifications();
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    try {
+      await studentNotificationService.markAllRead();
+      setNotifications((prev) =>
+        prev.map((item) => ({ ...item, is_read: true })),
+      );
+      setUnreadNotifications(0);
+    } catch {
+      void refreshNotifications();
+    }
+  };
 
   const appliedDriveIds = useMemo(
     () => new Set(myApplications.map((application) => application.drive_id)),
@@ -123,9 +203,29 @@ export function StudentPortal() {
             {profile?.academic_year ? `· ${profile.academic_year}` : ""}
           </p>
         </div>
-        <button onClick={logout} className="btn-outline">
-          <LogOut className="mr-2 h-4 w-4" /> Sign out
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTab("notifications")}
+            className="btn-outline relative"
+            aria-label={
+              unreadNotifications > 0
+                ? `Notifications, ${unreadNotifications} unread`
+                : "Notifications"
+            }
+          >
+            <Bell className="h-4 w-4 sm:mr-2" />
+            <span className="hidden sm:inline">Notifications</span>
+            {unreadNotifications > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                {unreadNotifications > 9 ? "9+" : unreadNotifications}
+              </span>
+            )}
+          </button>
+          <button onClick={logout} className="btn-outline">
+            <LogOut className="mr-2 h-4 w-4" /> Sign out
+          </button>
+        </div>
       </header>
 
       {profile && !profile.is_verified && (
@@ -152,6 +252,17 @@ export function StudentPortal() {
             }
           >
             {item.label}
+            {item.id === "notifications" && unreadNotifications > 0 && (
+              <span
+                className={`ml-1.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full px-1 text-[10px] font-bold ${
+                  tab === item.id
+                    ? "bg-white text-indigo-700"
+                    : "bg-red-500 text-white"
+                }`}
+              >
+                {unreadNotifications > 9 ? "9+" : unreadNotifications}
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -179,6 +290,14 @@ export function StudentPortal() {
         />
       )}
       {tab === "letters" && <OfferLetters letters={letters} onChange={refresh} />}
+      {tab === "notifications" && (
+        <NotificationsPanel
+          notifications={notifications}
+          unreadCount={unreadNotifications}
+          onMarkRead={(id) => void markNotificationRead(id)}
+          onMarkAllRead={() => void markAllNotificationsRead()}
+        />
+      )}
     </Shell>
   );
 }
@@ -1022,5 +1141,104 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span className="mb-1 block text-sm font-medium text-gray-700">{label}</span>
       {children}
     </label>
+  );
+}
+
+function NotificationsPanel({
+  notifications,
+  unreadCount,
+  onMarkRead,
+  onMarkAllRead,
+}: {
+  notifications: NotificationItem[];
+  unreadCount: number;
+  onMarkRead: (id: number) => void;
+  onMarkAllRead: () => void;
+}) {
+  return (
+    <section className="panel p-5">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-semibold">Notifications</h2>
+          <p className="text-xs text-gray-500">
+            Approval outcomes, offer responses and deadline reminders for your account.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onMarkAllRead}
+          disabled={unreadCount === 0}
+          className="btn-outline text-xs disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Mark all read
+        </button>
+      </div>
+
+      {notifications.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-gray-200 px-4 py-10 text-center">
+          <Bell className="mx-auto h-6 w-6 text-gray-300" />
+          <p className="mt-2 text-sm font-medium text-gray-600">No notifications yet</p>
+          <p className="mt-0.5 text-xs text-gray-400">
+            Updates about your submissions, offers and drives will appear here.
+          </p>
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {notifications.map((notification) => {
+            const urgent =
+              notification.severity === "warning" || notification.severity === "critical";
+            const positive = notification.severity === "success";
+            return (
+              <li key={notification.id}>
+                <button
+                  type="button"
+                  onClick={() => onMarkRead(notification.id)}
+                  className={`flex w-full items-start gap-3 rounded-lg border px-4 py-3 text-left transition-colors ${
+                    notification.is_read
+                      ? "border-gray-100 bg-white hover:bg-gray-50"
+                      : "border-indigo-100 bg-indigo-50/50 hover:bg-indigo-50"
+                  }`}
+                >
+                  <span
+                    className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                      notification.is_read
+                        ? "bg-transparent"
+                        : urgent
+                          ? "bg-amber-500"
+                          : positive
+                            ? "bg-emerald-500"
+                            : "bg-indigo-500"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block text-sm ${
+                        notification.is_read
+                          ? "font-medium text-gray-700"
+                          : "font-semibold text-gray-900"
+                      }`}
+                    >
+                      {notification.title}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-relaxed text-gray-600">
+                      {notification.message}
+                    </span>
+                    <span className="mt-1 block text-[11px] text-gray-400">
+                      {new Date(notification.created_at).toLocaleString()}
+                      {!notification.is_read && (
+                        <span className="ml-2 font-semibold text-indigo-600">
+                          Click to mark read
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

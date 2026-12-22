@@ -32,7 +32,9 @@ from app.models.audit_log import AuditLog
 from app.models.placement_record import PlacementRecord
 from app.models.student_user import OfferLetter, StudentUser
 from app.services.notification_service.service import notify_verification_event
+from app.services.notification_service.store import notify_staff, notify_student
 from app.services.offer_policy import evaluate_offer
+from app.services.student_link import find_portal_student
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 
@@ -187,6 +189,9 @@ def approve_submission(
     record.approved_by = current_user.username
     record.approved_by_user_id = current_user.id
 
+    student_name = record.student.name if record.student else "A student"
+    company_name = record.company.name if record.company else "a company"
+
     audit_values: dict[str, Any] = {
         "placement_record_id": record.id,
         "source": "student_portal",
@@ -204,14 +209,46 @@ def approve_submission(
             changed_by=current_user.username,
         )
     )
+
+    # Durable inbox entries commit together with the approval itself.
+    notify_staff(
+        db,
+        category="verification",
+        event_type="submission_approved",
+        title=f"Submission approved: {student_name}",
+        message=(
+            f"{current_user.username} approved {student_name}'s submission at "
+            f"{company_name}"
+            + (" (policy override)" if policy_blocked else "")
+        ),
+        link="/verification",
+        dedupe_key_base=None,
+        exclude_user_id=current_user.id,
+    )
+    portal_student = (
+        find_portal_student(db, record.student) if record.student else None
+    )
+    if portal_student is not None:
+        notify_student(
+            db,
+            student_id=portal_student.id,
+            category="verification",
+            event_type="submission_approved",
+            title=f"Placement approved: {company_name}",
+            message=(
+                f"Your placement at {company_name} "
+                f"({record.job_role or 'role not set'}) has been approved and "
+                "added to the official placement register. Review the offer "
+                "and record your decision in the student portal."
+            ),
+        )
+
     db.commit()
     db.refresh(record)
 
     logger.info(
         "Submission %s approved by %s", record_id, current_user.username
     )
-    student_name = record.student.name if record.student else "A student"
-    company_name = record.company.name if record.company else "a company"
     background_tasks.add_task(
         notify_verification_event,
         "submission_approved",
@@ -249,6 +286,10 @@ def reject_submission(
     record.approved_at = datetime.now(timezone.utc)
     record.approved_by = current_user.username
 
+    student_name = record.student.name if record.student else "A student"
+    company_name = record.company.name if record.company else "a company"
+    reason_text = (reason or "").strip()
+
     db.add(
         AuditLog(
             table_name="placement_records",
@@ -263,11 +304,45 @@ def reject_submission(
             changed_by=current_user.username,
         )
     )
+
+    notify_staff(
+        db,
+        category="verification",
+        event_type="submission_rejected",
+        title=f"Submission rejected: {student_name}",
+        message=(
+            f"{current_user.username} rejected {student_name}'s submission at "
+            f"{company_name}"
+            + (f": {reason_text}" if reason_text else "")
+        ),
+        link="/verification",
+        exclude_user_id=current_user.id,
+    )
+    portal_student = (
+        find_portal_student(db, record.student) if record.student else None
+    )
+    if portal_student is not None:
+        notify_student(
+            db,
+            student_id=portal_student.id,
+            category="verification",
+            event_type="submission_rejected",
+            title=f"Placement submission rejected: {company_name}",
+            message=(
+                f"Your submission for {company_name} "
+                f"({record.job_role or 'role not set'}) was not approved."
+                + (
+                    f" Reason: {reason_text}"
+                    if reason_text
+                    else " Contact the placement office for details."
+                )
+            ),
+            severity="warning",
+        )
+
     db.commit()
 
     logger.info("Submission %s rejected by %s", record_id, current_user.username)
-    student_name = record.student.name if record.student else "A student"
-    company_name = record.company.name if record.company else "a company"
     background_tasks.add_task(
         notify_verification_event,
         "submission_rejected",
@@ -345,6 +420,18 @@ def verify_offer_letter(
             changed_by=current_user.username,
         )
     )
+    notify_student(
+        db,
+        student_id=letter.student_id,
+        category="verification",
+        event_type="offer_letter_verified",
+        title=f"Offer letter verified: {letter.company_name}",
+        message=(
+            f"Your offer letter for {letter.company_name} has been verified "
+            f"by the placement office (code {letter.verification_code})."
+        ),
+        severity="success",
+    )
     db.commit()
 
     logger.info("Offer letter %s verified by %s", letter_id, current_user.username)
@@ -386,6 +473,18 @@ def reject_offer_letter(
             ),
             changed_by=current_user.username,
         )
+    )
+    notify_student(
+        db,
+        student_id=letter.student_id,
+        category="verification",
+        event_type="offer_letter_rejected",
+        title=f"Offer letter rejected: {letter.company_name}",
+        message=(
+            f"Your offer letter for {letter.company_name} was not verified. "
+            + (f"Reviewer note: {notes}" if notes else "Contact the placement office for details.")
+        ),
+        severity="warning",
     )
     db.commit()
     return {"message": "Offer letter rejected"}
@@ -460,6 +559,19 @@ def verify_student_account(
             changed_by=current_user.username,
         )
     )
+    if is_verified:
+        notify_student(
+            db,
+            student_id=student.id,
+            category="verification",
+            event_type="student_verified",
+            title="Student account verified",
+            message=(
+                "Your portal account has been verified. You can now submit "
+                "placements for placement-office approval and apply to drives."
+            ),
+            severity="success",
+        )
     db.commit()
     return {
         "message": (

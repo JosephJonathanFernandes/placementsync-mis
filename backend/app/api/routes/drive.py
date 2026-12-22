@@ -20,7 +20,6 @@ Endpoints:
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -42,6 +41,8 @@ from app.schemas.drive import (
     PlacementDriveUpdate,
 )
 from app.services.analytics_service import parse_package
+from app.services.drive_eligibility import check_eligibility
+from app.services.notification_service.store import notify_staff
 from app.services.offer_policy import evaluate_offer
 from app.services.student_link import find_register_student
 
@@ -54,46 +55,6 @@ APPLICATION_STAGES = [
     "selected",
     "rejected",
 ]
-
-
-def _cgpa(value: str | None) -> float | None:
-    if not value:
-        return None
-    match = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(value))
-    return float(match.group(1)) if match else None
-
-
-def _split(value: str | None) -> set[str]:
-    if not value:
-        return set()
-    return {item.strip().lower() for item in value.split(",") if item.strip()}
-
-
-def _check_eligibility(drive: PlacementDrive, student: StudentUser) -> str | None:
-    """Return an error message when the student is not eligible, else None."""
-    minimum = _cgpa(drive.min_cgpa)
-    student_cgpa = _cgpa(student.cgpa)
-    if minimum is not None and student_cgpa is not None and student_cgpa < minimum:
-        return f"Minimum CGPA for this drive is {minimum}"
-
-    branches = _split(drive.eligible_branches)
-    if branches and (student.branch or "").strip().lower() not in branches:
-        return "Your branch is not eligible for this drive"
-
-    years = _split(drive.eligible_academic_years)
-    if years and (student.academic_year or "").strip().lower() not in years:
-        return "Your academic year is not eligible for this drive"
-
-    if drive.registration_end is not None:
-        deadline = drive.registration_end
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) > deadline:
-            return "Registration for this drive has closed"
-
-    if drive.status in {"completed", "cancelled"}:
-        return f"This drive is {drive.status}"
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +213,7 @@ def apply_to_drive(
     if not drive:
         raise HTTPException(status_code=404, detail="Drive not found")
 
-    problem = _check_eligibility(drive, current_user)
+    problem = check_eligibility(drive, current_user)
     if problem:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
 
@@ -290,6 +251,17 @@ def apply_to_drive(
         applied_at=datetime.now(timezone.utc),
     )
     db.add(application)
+    notify_staff(
+        db,
+        category="drive",
+        event_type="drive_application_received",
+        title=f"New drive application: {current_user.name}",
+        message=(
+            f"{current_user.name} ({current_user.roll_number}) applied to the "
+            f"{drive.company_name} drive ({drive.job_role or 'role not set'})."
+        ),
+        link="/drives",
+    )
     db.commit()
     db.refresh(application)
     logger.info(

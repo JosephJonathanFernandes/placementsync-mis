@@ -38,3 +38,27 @@ def find_register_student(db: Session, student_user: StudentUser) -> Student | N
         if normalise_registration(candidate.registration_number) == target:
             return candidate
     return None
+
+
+def find_portal_student(db: Session, register_student: Student) -> StudentUser | None:
+    """Match a register row back to an active portal account (Phase 26).
+
+    Used when a placement office action (for example approving a submission)
+    should notify the student who owns the record. Returns ``None`` when the
+    register row was entered by hand and no portal account matches it.
+    """
+    target = normalise_registration(register_student.registration_number)
+    if not target:
+        return None
+    candidates = (
+        db.query(StudentUser)
+        .filter(
+            StudentUser.roll_number.isnot(None),
+            StudentUser.is_active.is_(True),
+        )
+        .all()
+    )
+    for candidate in candidates:
+        if normalise_registration(candidate.roll_number) == target:
+            return candidate
+    return None

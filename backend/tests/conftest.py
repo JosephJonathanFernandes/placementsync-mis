@@ -25,6 +25,7 @@ from app.models.user import User  # noqa: E402
 from app.services.auth_service.service import hash_password  # noqa: E402
 
 _TABLES = [
+    "notifications",
     "offer_letters",
     "student_placement_records",
     "drive_applications",

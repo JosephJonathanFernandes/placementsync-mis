@@ -43,6 +43,8 @@ import type {
   OfferStatusResponse,
   OfferStatusUpdate,
   StudentPolicyCheck,
+  NotificationItem,
+  ReminderRunSummary,
 } from "@/types";
 
 const api: AxiosInstance = axios.create({
@@ -505,6 +507,36 @@ export const studentService = {
       student_roll_number: string | null;
       message: string;
     }>(`/student/verify/${code}`),
+};
+
+// ---------------------------------------------------------------------------
+// Persistent notifications (Phase 26)
+//
+// Staff and students share the endpoints; each axios instance carries its own
+// token, and the backend scopes every row to the caller.
+// ---------------------------------------------------------------------------
+
+export const notificationService = {
+  list: (params?: { unread_only?: boolean; limit?: number; offset?: number }) =>
+    api.get<NotificationItem[]>("/notifications", { params }),
+  unreadCount: () => api.get<{ unread: number }>("/notifications/unread-count"),
+  markRead: (id: number) => api.post<NotificationItem>(`/notifications/${id}/read`),
+  markAllRead: () =>
+    api.post<{ updated: number; unread: number }>("/notifications/read-all"),
+  runReminders: (asOf?: string) =>
+    api.post<ReminderRunSummary>("/notifications/reminders/run", null, {
+      params: asOf ? { as_of: asOf } : {},
+    }),
+};
+
+export const studentNotificationService = {
+  list: (params?: { unread_only?: boolean; limit?: number; offset?: number }) =>
+    studentApi.get<NotificationItem[]>("/notifications", { params }),
+  unreadCount: () => studentApi.get<{ unread: number }>("/notifications/unread-count"),
+  markRead: (id: number) =>
+    studentApi.post<NotificationItem>(`/notifications/${id}/read`),
+  markAllRead: () =>
+    studentApi.post<{ updated: number; unread: number }>("/notifications/read-all"),
 };
 
 // ---------------------------------------------------------------------------

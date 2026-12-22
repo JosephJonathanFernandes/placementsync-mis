@@ -27,6 +27,7 @@ import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { authService, removeToken } from "@/services/api";
 import { useNotifications } from "@/hooks/useNotifications";
+import type { NotificationItem } from "@/types";
 
 const cn = (...classes: string[]) => twMerge(clsx(classes));
 
@@ -167,7 +168,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
-  const { notifications, unreadCount, connected, markAsRead } = useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    connected,
+    refresh,
+    markOneAsRead,
+    markAllAsRead,
+  } = useNotifications();
 
   // The login response only carries a token, so fetch the profile once and
   // cache just the display fields alongside the token.
@@ -237,6 +245,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
     navigate("/login");
   };
 
+  const openNotification = (notification: NotificationItem) => {
+    if (!notification.is_read) {
+      void markOneAsRead(notification.id);
+    }
+    setNotificationsOpen(false);
+    if (notification.link) {
+      navigate(notification.link);
+    }
+  };
+
   const displayName = user?.username ?? "User";
   const roleLabel = user?.role ? user.role.replace(/_/g, " ") : "staff";
   const initials = displayName.slice(0, 2).toUpperCase();
@@ -279,7 +297,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <div className="relative" ref={notificationsRef}>
                 <button
                   type="button"
-                  onClick={() => setNotificationsOpen((open) => !open)}
+                  onClick={() => {
+                    setNotificationsOpen((open) => !open);
+                    if (!notificationsOpen) void refresh();
+                  }}
                   className="relative rounded-full p-2 text-gray-600 hover:bg-gray-100 hover:text-indigo-600"
                   aria-label={
                     unreadCount > 0
@@ -313,8 +334,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       </div>
                       <button
                         type="button"
-                        onClick={markAsRead}
-                        disabled={unreadCount === 0 && notifications.length === 0}
+                        onClick={() => void markAllAsRead()}
+                        disabled={unreadCount === 0}
                         className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-300"
                       >
                         Mark all read
@@ -328,25 +349,54 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             No notifications yet
                           </p>
                           <p className="mt-0.5 text-xs text-gray-400">
-                            Placement activity will appear here as it happens.
+                            Verification updates, offer responses and deadline
+                            reminders are kept here.
                           </p>
                         </div>
                       ) : (
-                        notifications.slice(0, 10).map((notification, index) => (
-                          <div
-                            key={`${notification.timestamp ?? "notification"}-${index}`}
-                            className="border-b border-gray-50 px-4 py-3 last:border-b-0 hover:bg-gray-50"
-                          >
-                            <p className="text-sm text-gray-900">
-                              {notification.message || notification.type}
-                            </p>
-                            <p className="mt-0.5 text-[11px] text-gray-500">
-                              {notification.timestamp
-                                ? new Date(notification.timestamp).toLocaleString()
-                                : "Just now"}
-                            </p>
-                          </div>
-                        ))
+                        notifications.slice(0, 20).map((notification) => {
+                          const urgent =
+                            notification.severity === "warning" ||
+                            notification.severity === "critical";
+                          return (
+                            <button
+                              key={notification.id}
+                              type="button"
+                              onClick={() => openNotification(notification)}
+                              className={`flex w-full items-start gap-2.5 border-b border-gray-50 px-4 py-3 text-left last:border-b-0 hover:bg-gray-50 ${
+                                notification.is_read ? "" : "bg-indigo-50/40"
+                              }`}
+                            >
+                              <span
+                                className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                                  notification.is_read
+                                    ? "bg-transparent"
+                                    : urgent
+                                      ? "bg-amber-500"
+                                      : "bg-indigo-500"
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block truncate text-sm ${
+                                    notification.is_read
+                                      ? "font-medium text-gray-700"
+                                      : "font-semibold text-gray-900"
+                                  }`}
+                                >
+                                  {notification.title}
+                                </span>
+                                <span className="mt-0.5 block text-xs leading-snug text-gray-600">
+                                  {notification.message}
+                                </span>
+                                <span className="mt-1 block text-[11px] text-gray-400">
+                                  {new Date(notification.created_at).toLocaleString()}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })
                       )}
                     </div>
                   </div>

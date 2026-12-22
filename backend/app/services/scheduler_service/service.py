@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from apscheduler.job import Job
 from sqlalchemy.orm import Session
@@ -71,6 +72,53 @@ class SchedulerService:
             logger.exception("Scheduled Gmail polling failed for user %s", user_id)
         finally:
             db.close()
+
+    def _reminder_job(self) -> None:
+        """Daily deadline scan: persist offer and drive registration reminders."""
+        from app.core.database import get_session_factory
+        from app.services.reminder_service import generate_reminders
+
+        db = get_session_factory()()
+        try:
+            summary = generate_reminders(db)
+            db.commit()
+            logger.info(
+                "Scheduled reminder scan completed: created=%d (offers=%d, drives=%d)",
+                summary["created"],
+                summary["offer_reminders"],
+                summary["drive_reminders"],
+            )
+        except Exception:
+            db.rollback()
+            logger.exception("Scheduled reminder scan failed")
+        finally:
+            db.close()
+
+    def schedule_reminders(self, hour: int = 8, minute: int = 0) -> None:
+        """Schedule the reminder scan daily and run it once at startup.
+
+        The first run is immediate so a deployment that was down over a
+        deadline boundary catches up on boot; dedupe keys make the immediate
+        run and the cron run idempotent.
+        """
+        if self._scheduler is None:
+            self.start()
+        if self._scheduler is None:
+            # ``start`` may be patched out in tests; nothing to attach to.
+            return
+
+        with self._lock:
+            self._scheduler.add_job(
+                self._reminder_job,
+                trigger=CronTrigger(hour=hour, minute=minute),
+                id="deadline_reminders",
+                name="Daily deadline reminders",
+                replace_existing=True,
+                next_run_time=datetime.now(timezone.utc),
+            )
+            logger.info(
+                "Scheduled daily deadline reminders at %02d:%02d", hour, minute
+            )
 
     def schedule_user(self, user_id: int, interval_minutes: int = 15) -> None:
         """Schedule polling for a specific user.
@@ -149,8 +197,15 @@ def start_scheduler() -> None:
     failed every interval with "no Gmail credentials" in the logs.
     """
     scheduler.start()
+    from app.core.config import settings
     from app.core.database import get_session_factory
     from app.models.gmail_credentials import GmailCredential
+
+    if settings.reminders_enabled:
+        scheduler.schedule_reminders(
+            hour=settings.reminder_hour,
+            minute=settings.reminder_minute,
+        )
 
     db = get_session_factory()()
     try:

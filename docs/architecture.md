@@ -1,4 +1,4 @@
-# PlacementSync — Architecture (Phases 1–21)
+# PlacementSync — Architecture (Phases 1–26)
 
 ## Overview
 
@@ -35,7 +35,13 @@ officer verification queue before they touch the register.
   all tables. Swapping SQLite for PostgreSQL requires only `DATABASE_URL`.
 - `app/core/logging.py` — structured logging to stdout and optional file
 - `app/models/` — `Student`, `Company`, `PlacementRecord`, `Email`,
-  `ExtractionResult`, `AuditLog`
+  `ExtractionResult`, `AuditLog`, `Notification` and the portal/drive models
+- `app/services/notification_service/` — `service.py` (in-memory WebSocket
+  manager and event helpers) and `store.py` (durable inbox writes, staff fan-out,
+  student targeting, read state)
+- `app/services/reminder_service.py` — deduplicated offer/drive deadline scan
+- `app/services/drive_eligibility.py` — eligibility rules shared by drive
+  applications and reminder targeting
 - `app/schemas/` — Pydantic v2 schemas for API requests/responses
 - `app/services/email_service/parser.py` — `.eml` parsing (Subject, From,
   Date, text/plain + text/html bodies, attachments list)
@@ -65,6 +71,11 @@ officer verification queue before they touch the register.
   JSON, timestamps)**
 - **audit_logs(id, table_name, record_id, action, old_values JSON,
   new_values JSON, changed_by, timestamps)**
+- **notifications(id, recipient_user_id, recipient_student_id, audience,
+  category, event_type, title, message, link, severity, is_read, read_at,
+  dedupe_key UNIQUE, timestamps)** — exactly one recipient per row (check
+  constraint), cascade-deleted with that recipient; indexes on both recipient
+  columns, audience and `is_read`.
 
 ## Extraction engine design
 
@@ -283,7 +294,7 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 174 tests** — 169 locally, plus 5 live PostgreSQL checks that skip
+**Total: 179 tests** — 174 locally, plus 5 live PostgreSQL checks that skip
 without a server and run in CI
 
 Phase 21 test files:
@@ -302,6 +313,7 @@ Phase 21 test files:
 | `test_offers.py` | Offer lifecycle statuses, policy defaults/permissions, submission/drive/approval enforcement, audited override, student accept/decline ownership, officer policy preview, verification-queue policy previews, student-facing policy preview, offer analytics, institution/public lifecycle and PDF |
 | `test_institution_report.py` | Cohort metrics (all years and year-filtered), branch/recruiter tables, package bands, other outcomes, public aggregate whitelist, empty-database safety, PDF export, officer-only analytics |
 | `test_audit_chain.py` | Genesis link, sequential chaining, multi-entry commit chaining, tamper/delete/raw-insert detection, auth requirement |
+| `test_notifications_phase26.py` | Durable staff/student inbox scoping and read state, approval/rejection/offer-response notifications (actor exclusion), offer deadline bands and idempotency, drive eligibility/applied exclusion, reminders permissions, recipient constraint |
 
 ## Phase 21 — Portal ↔ register integration
 
@@ -790,11 +802,95 @@ back to cached `placementsync_user` fields.
 
 Notifications are now a toggleable dropdown instead of an always-rendered box:
 click-outside and Escape close it, the bell shows the unread badge, the panel
-shows live/reconnecting status, an empty state, the latest ten messages, and a
+shows live/reconnecting status, an empty state, the latest messages, and a
 **Mark all read** action. Opening the panel no longer clears unread messages by
-accident.
+accident. (Phase 26 replaces the in-memory message list with the durable inbox
+described below; the panel shell and WebSocket status dot are unchanged.)
 
-## Limitations (after Phase 25)
+## Phase 26 — Persistent notifications and deadline reminders
+
+### Why
+
+Before Phase 26 the bell was fed only by in-memory WebSocket frames. A reload,
+a disconnected socket or a server restart lost every unread event, and nothing
+ever reminded a student or officer that an offer response or drive registration
+deadline was approaching.
+
+### Data model
+
+`notifications` (migration `d4f2a8c1b6e9`) has one recipient per row, either
+`recipient_user_id` (staff) or `recipient_student_id` (portal student), enforced
+by `ck_notifications_single_recipient`. `audience` mirrors that choice,
+`category` (`verification`, `offer`, `drive`) groups the inbox, and
+`severity` (`info`, `success`, `warning`) drives UI accents. `dedupe_key` is
+unique; scheduled reminders put the recipient id in the key, so the same band
+for the same person can never be inserted twice even if two scans race (the
+loser rolls back a savepoint and reuses the existing row).
+
+### Writing notifications
+
+`app/services/notification_service/store.py` exposes `create_notification`,
+`notify_staff`, `notify_student`, `mark_read` and `serialize_notification`.
+Routes call these inside the same database transaction as the business change:
+
+| Trigger | Staff copy | Student copy |
+|---|---|---|
+| Student submits a placement | all active officers (new submission) | — |
+| Officer approves/rejects a submission | all other active officers | linked portal student |
+| Student accepts/declines an offer | all active officers | — |
+| Offer letter uploaded | all active officers | — |
+| Offer letter verified/rejected | — | owner student |
+| Student account verified | — | that student |
+| Student applies to a drive | all active officers | — |
+
+Staff fan-out skips the acting officer (`exclude_user_id`) so an officer does
+not get a notification for their own click. The existing WebSocket event is
+still broadcast after commit; the staff hook treats any frame as a signal to
+refetch the durable inbox. The hook also polls every 60 seconds, and students
+poll on the same cadence because their portal has no WebSocket.
+
+### Inbox API and scoping
+
+`GET /api/notifications` (`unread_only`, `limit`, `offset`),
+`GET /api/notifications/unread-count`, `POST /api/notifications/{id}/read` and
+`POST /api/notifications/read-all` are declared with `AnyUser`, so either token
+type is accepted. `_scoped_query` filters by `recipient_student_id` for student
+tokens and `recipient_user_id` for staff tokens; a row belonging to someone
+else is invisible and returns 404 on read. `POST /api/notifications/reminders/run`
+is officer-only and accepts an optional `as_of` timestamp.
+
+### Reminder scanner
+
+`app/services/reminder_service.py` evaluates deadlines in UTC dates and maps
+days remaining to bands: `7d` (<= 7), `3d` (<= 3), `1d` (<= 1), `today` (0) and
+`overdue` (< 0). Each band is a separate dedupe scope, so a deadline produces
+at most five reminders over its lifetime and a missed run is caught up by the
+next scan without flooding every earlier band.
+
+- **Offer deadlines** — approved records in `offered` status with a deadline.
+  Staff are notified with a link to `/offers`; the linked portal student
+  (matched by normalised roll number) is asked to accept or decline. Once the
+  offer is accepted/declined/revoked, it leaves the scan.
+- **Drive registration** — scheduled/ongoing drives with `registration_end`.
+  Staff are notified; verified active students who pass the shared branch,
+  academic-year and CGPA check and have not already applied are notified for
+  non-overdue bands. An overdue drive notifies staff only.
+
+The scanner is scheduled by `SchedulerService.schedule_reminders` with a daily
+`CronTrigger` at `REMINDER_HOUR:REMINDER_MINUTE` (server local time, default
+08:00) and an immediate first run on startup. `REMINDERS_ENABLED=false` skips
+scheduling. The manual endpoint runs the same function.
+
+### Frontend
+
+`useNotifications` now owns a server-backed list: initial fetch, 60-second
+poll, refetch on WebSocket open and on every non-pong frame, optimistic-safe
+per-item read and mark-all-read. The dropdown renders the durable rows (title,
+message, relative severity dot, unread highlight) and navigates to the row's
+`link` after marking it read. The student portal adds a **Notifications** tab,
+a header bell with an unread badge and the same per-item/mark-all actions.
+
+## Limitations (after Phase 26)
 
 - Student matching is by name (+ registration number when present); two
   different students with identical names are treated as one. Portal
@@ -864,10 +960,21 @@ accident.
 - Dashboard quick actions and the offer-deadlines panel call officer-only
   endpoints (`verification/summary`, `analytics/offers`). A non-officer role
   sees the cards without counters and no deadlines panel rather than an error.
-- Notifications are live WebSocket messages held in memory by
-  `useNotifications`; they are not persisted and disappear on refresh. Opening
-  the dropdown no longer marks them read — **Mark all read** clears the list.
-  Mobile navigation is responsive CSS, not an installable/offline PWA.
+- Notifications are in-app only (no email/SMS/push delivery) and have no
+  retention policy: read rows accumulate until an operator prunes them. There
+  are no per-user mute or category preferences; every active officer receives a
+  staff copy of each event.
+- The reminder scanner compares UTC calendar dates, so a deadline at 23:00
+  local time may already report "today" or "overdue" relative to the server
+  date; "days left" is a whole-day bucket, not an hour count. Bands are at most
+  five notifications per deadline and a person cannot opt out.
+- The daily reminder job runs inside the FastAPI process (one APScheduler
+  thread per worker). Multiple workers each run the scan; the unique
+  `dedupe_key` prevents duplicate rows, but the job is not a distributed
+  scheduler and runs on server local time.
+- The student portal has no WebSocket; it picks up new notifications on load,
+  after actions, and on its 60-second poll, so a reminder can lag by up to a
+  minute. Mobile navigation is responsive CSS, not an installable/offline PWA.
 
 
 
