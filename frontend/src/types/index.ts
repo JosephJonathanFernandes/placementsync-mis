@@ -55,6 +55,13 @@ export interface ApprovalAction {
 
 export type OfferStatus = "offered" | "accepted" | "declined" | "joined" | "revoked";
 
+export interface PlacementRecordCorrection {
+  job_role?: string | null;
+  package?: string | null;
+  selection_date?: string | null;
+  status?: string;
+}
+
 export interface PlacementRecordWithDetails {
   id: number;
   student_id: number;
@@ -436,16 +443,25 @@ export interface Drive {
   id: number;
   company_name: string;
   company_email: string | null;
+  company_phone: string | null;
+  company_contact_person: string | null;
   job_role: string | null;
   drive_date: string | null;
+  registration_start: string | null;
   registration_end: string | null;
   min_cgpa: string | null;
+  max_backlogs: string | null;
   eligible_branches: string | null;
   eligible_academic_years: string | null;
   package_min: string | null;
   package_max: string | null;
   job_location: string | null;
   job_type: string;
+  has_online_test: boolean;
+  has_group_discussion: boolean;
+  has_technical_interview: boolean;
+  has_hr_interview: boolean;
+  has_final_round: boolean;
   status: string;
   created_at: string;
 }
@@ -641,6 +657,13 @@ export interface NotificationItem {
   is_read: boolean;
   read_at: string | null;
   created_at: string;
+}
+
+export interface NotificationListParams {
+  unread_only?: boolean;
+  category?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ReminderRunSummary {

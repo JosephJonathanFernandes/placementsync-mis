@@ -29,6 +29,7 @@ def export_excel(
     company: str | None = None,
     branch: str | None = None,
     status: str | None = None,
+    offer_status: str | None = None,
     db: Session = Depends(get_db),
 ):
     query = db.query(PlacementRecord).filter(
@@ -44,6 +45,10 @@ def export_excel(
         )
     if status:
         query = query.filter(PlacementRecord.status == status)
+    if offer_status:
+        query = query.filter(
+            PlacementRecord.offer_status == offer_status.strip().lower()
+        )
 
     records = query.order_by(PlacementRecord.created_at.desc()).all()
     payload = [

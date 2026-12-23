@@ -5,6 +5,11 @@ import type { NotificationItem } from "@/types";
 /** How often the bell refreshes its inbox when no socket event arrives. */
 const POLL_INTERVAL_MS = 60_000;
 
+export interface NotificationFilter {
+  unreadOnly?: boolean;
+  category?: string;
+}
+
 /**
  * Resolve the notification WebSocket URL.
  *
@@ -37,18 +42,31 @@ function resolveSocketUrl(token: string): string {
  * The WebSocket stays as the low-latency signal (a queue event triggers an
  * immediate refetch), but the source of truth is `GET /api/notifications`.
  * Reloading the page or losing the socket no longer drops unread reminders.
+ * Phase 27 adds category/unread filters, mark-unread and clear-read.
  */
 export function useNotifications() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [connected, setConnected] = useState(false);
+  const [filter, setFilterState] = useState<NotificationFilter>({});
+  const filterRef = useRef<NotificationFilter>({});
   const socketRef = useRef<WebSocket | null>(null);
+
+  const setFilter = useCallback((next: NotificationFilter) => {
+    filterRef.current = next;
+    setFilterState(next);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!getToken()) return;
+    const { unreadOnly, category } = filterRef.current;
     try {
       const [listResponse, countResponse] = await Promise.all([
-        notificationService.list({ limit: 50 }),
+        notificationService.list({
+          limit: 50,
+          unread_only: unreadOnly || undefined,
+          category: category || undefined,
+        }),
         notificationService.unreadCount(),
       ]);
       setNotifications(listResponse.data);
@@ -60,14 +78,17 @@ export function useNotifications() {
   }, []);
 
   useEffect(() => {
+    if (!getToken()) return;
+    void refresh();
+  }, [filter, refresh]);
+
+  useEffect(() => {
     const token = getToken();
     if (!token) return;
 
     let closedByUs = false;
     let retryTimer: number | undefined;
     const pollTimer = window.setInterval(refresh, POLL_INTERVAL_MS);
-
-    refresh();
 
     const connect = () => {
       const socket = new WebSocket(resolveSocketUrl(token));
@@ -122,11 +143,30 @@ export function useNotifications() {
       try {
         const { data } = await notificationService.markRead(id);
         setNotifications((prev) =>
-          prev.map((item) => (item.id === id ? data : item)),
+          filterRef.current.unreadOnly
+            ? prev.filter((item) => item.id !== id)
+            : prev.map((item) => (item.id === id ? data : item)),
         );
         setUnreadCount((prev) => Math.max(0, prev - 1));
       } catch {
-        refresh();
+        void refresh();
+      }
+    },
+    [notifications, refresh],
+  );
+
+  const markOneAsUnread = useCallback(
+    async (id: number) => {
+      const target = notifications.find((item) => item.id === id);
+      if (!target || !target.is_read) return;
+      try {
+        const { data } = await notificationService.markUnread(id);
+        setNotifications((prev) =>
+          prev.map((item) => (item.id === id ? data : item)),
+        );
+        setUnreadCount((prev) => prev + 1);
+      } catch {
+        void refresh();
       }
     },
     [notifications, refresh],
@@ -137,10 +177,25 @@ export function useNotifications() {
       await notificationService.markAllRead();
       setUnreadCount(0);
       setNotifications((prev) =>
-        prev.map((item) => ({ ...item, is_read: true })),
+        filterRef.current.unreadOnly
+          ? []
+          : prev.map((item) => ({
+              ...item,
+              is_read: true,
+              read_at: item.read_at ?? new Date().toISOString(),
+            })),
       );
     } catch {
-      refresh();
+      void refresh();
+    }
+  }, [refresh]);
+
+  const clearRead = useCallback(async () => {
+    try {
+      await notificationService.clearRead();
+      setNotifications((prev) => prev.filter((item) => !item.is_read));
+    } catch {
+      void refresh();
     }
   }, [refresh]);
 
@@ -154,9 +209,13 @@ export function useNotifications() {
     notifications,
     unreadCount,
     connected,
+    filter,
+    setFilter,
     refresh,
     markOneAsRead,
+    markOneAsUnread,
     markAllAsRead,
+    clearRead,
     sendPing,
   };
 }

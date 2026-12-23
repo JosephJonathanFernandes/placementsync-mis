@@ -17,8 +17,8 @@ From `backend/`, using the repo-root venv:
 ..\.venv\Scripts\python.exe -m pytest tests/ -q --no-header
 ```
 
-- Expected locally: `169 passed, 5 skipped` (live PostgreSQL tests skip).
-- To run all 174, point both URLs at a real PostgreSQL 15 test database:
+- Expected locally: `179 passed, 5 skipped` (live PostgreSQL tests skip).
+- To run all 184, point both URLs at a real PostgreSQL 15 test database:
   `DATABASE_URL` and `TEST_DATABASE_URL` =
   `postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test`.
 - Run the focused test file while iterating, then the full suite.
@@ -70,9 +70,9 @@ migration, TrustedHost/CORS, live PostgreSQL, and real WebSocket paths.
 ## 5. Truthfulness and docs
 
 - Test counts appear in `README.md` (badge, stack table, tree, test section,
-  phase log), `docs/architecture.md` ("Total: 174 tests"), and
+  phase log), `docs/architecture.md` ("Total: 184 tests"), and
   `docs/deployment.md` (revision table). Update them only after a real run and
-  keep "169 local / 174 CI" honest.
+  keep "179 local / 184 CI" honest.
 - Update `README.md` for user-visible behavior and `docs/architecture.md` for
   design/invariants; update `docs/deployment.md` for migrations or deployment.
 - API docs are generated from the routes; don't hand-write OpenAPI.

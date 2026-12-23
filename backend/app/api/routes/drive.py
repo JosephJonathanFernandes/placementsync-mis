@@ -20,6 +20,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import AnyUser, CurrentUser, PlacementOfficerUser, StudentUserDep
 from app.core.database import get_db
 from app.core.logging import logger
+from app.models.audit_log import AuditLog
 from app.models.drive import DriveApplication, DriveStage, PlacementDrive
 from app.models.student_user import StudentUser
 from app.schemas.drive import (
@@ -41,8 +43,8 @@ from app.schemas.drive import (
     PlacementDriveUpdate,
 )
 from app.services.analytics_service import parse_package
-from app.services.drive_eligibility import check_eligibility
-from app.services.notification_service.store import notify_staff
+from app.services.drive_eligibility import as_utc, check_eligibility
+from app.services.notification_service.store import notify_staff, notify_student
 from app.services.offer_policy import evaluate_offer
 from app.services.student_link import find_register_student
 
@@ -55,6 +57,18 @@ APPLICATION_STAGES = [
     "selected",
     "rejected",
 ]
+
+FINAL_APPLICATION_STAGES = ("selected", "rejected")
+
+
+def _audit_snapshot(values: dict[str, Any]) -> str:
+    return json.dumps(values, default=str, sort_keys=True)
+
+
+def _changed(old: Any, new: Any) -> bool:
+    if isinstance(old, datetime) and isinstance(new, datetime):
+        return as_utc(old) != as_utc(new)
+    return old != new
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +89,24 @@ def create_drive(
 ) -> PlacementDriveOut:
     drive = PlacementDrive(**drive_in.model_dump())
     db.add(drive)
+    db.flush()
+    db.add(
+        AuditLog(
+            table_name="placement_drives",
+            record_id=drive.id,
+            action="create",
+            new_values=_audit_snapshot(
+                {
+                    "company_name": drive.company_name,
+                    "job_role": drive.job_role,
+                    "status": drive.status,
+                    "job_type": drive.job_type,
+                    "registration_end": drive.registration_end,
+                }
+            ),
+            changed_by=current_user.username,
+        )
+    )
     db.commit()
     db.refresh(drive)
     logger.info(
@@ -138,6 +170,92 @@ def list_my_applications(
     )
 
 
+@router.delete(
+    "/{drive_id}/applications/me",
+    summary="Withdraw my application from a drive (student only)",
+)
+def withdraw_my_application(
+    current_user: StudentUserDep,
+    drive_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Withdraw before registration closes, unless already selected/rejected.
+
+    Withdrawing deletes the application row so the student can re-apply while
+    registration is open; the withdrawal is audited and staff are notified.
+    """
+    application = (
+        db.query(DriveApplication)
+        .filter(
+            DriveApplication.drive_id == drive_id,
+            DriveApplication.student_id == current_user.id,
+        )
+        .first()
+    )
+    if application is None:
+        raise HTTPException(
+            status_code=404, detail="You have not applied to this drive"
+        )
+
+    drive = (
+        db.query(PlacementDrive).filter(PlacementDrive.id == drive_id).first()
+    )
+    if drive is None:
+        raise HTTPException(status_code=404, detail="Drive not found")
+    if drive.status in {"completed", "cancelled"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"This drive is {drive.status}; applications can no longer be withdrawn",
+        )
+    if application.status in FINAL_APPLICATION_STAGES:
+        raise HTTPException(
+            status_code=400,
+            detail="Applications with a final decision cannot be withdrawn",
+        )
+    if drive.registration_end is not None and datetime.now(timezone.utc) > as_utc(
+        drive.registration_end
+    ):
+        raise HTTPException(
+            status_code=400, detail="Registration for this drive has closed"
+        )
+
+    previous_status = application.status
+    db.add(
+        AuditLog(
+            table_name="drive_applications",
+            record_id=application.id,
+            action="withdraw",
+            old_values=_audit_snapshot(
+                {
+                    "drive_id": drive_id,
+                    "student_id": current_user.id,
+                    "status": previous_status,
+                }
+            ),
+            changed_by=current_user.email,
+        )
+    )
+    db.delete(application)
+    notify_staff(
+        db,
+        category="drive",
+        event_type="drive_application_withdrawn",
+        title=f"Drive application withdrawn: {current_user.name}",
+        message=(
+            f"{current_user.name} ({current_user.roll_number}) withdrew their "
+            f"application for the {drive.company_name} drive."
+        ),
+        link="/drives",
+    )
+    db.commit()
+    logger.info(
+        "Student %s withdrew application from drive %s",
+        current_user.email,
+        drive.company_name,
+    )
+    return {"message": "Application withdrawn successfully", "drive_id": drive_id}
+
+
 @router.get(
     "/{drive_id}",
     response_model=PlacementDriveOut,
@@ -169,10 +287,43 @@ def update_drive(
     if not drive:
         raise HTTPException(status_code=404, detail="Drive not found")
 
-    for field, value in drive_in.model_dump(exclude_unset=True).items():
+    updates = drive_in.model_dump(exclude_unset=True)
+    for required_field in ("company_name", "status", "job_type"):
+        if required_field in updates and updates[required_field] is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{required_field} cannot be null",
+            )
+
+    old_values: dict[str, Any] = {}
+    new_values: dict[str, Any] = {}
+    for field, value in updates.items():
+        previous = getattr(drive, field)
+        if not _changed(previous, value):
+            continue
+        old_values[field] = previous
+        new_values[field] = value
         setattr(drive, field, value)
-    db.commit()
-    db.refresh(drive)
+
+    if new_values:
+        db.add(
+            AuditLog(
+                table_name="placement_drives",
+                record_id=drive.id,
+                action="update",
+                old_values=_audit_snapshot(old_values),
+                new_values=_audit_snapshot(new_values),
+                changed_by=current_user.username,
+            )
+        )
+        db.commit()
+        db.refresh(drive)
+        logger.info(
+            "Placement drive %s updated by %s: %s",
+            drive.id,
+            current_user.username,
+            ", ".join(new_values),
+        )
     return drive
 
 
@@ -188,6 +339,21 @@ def delete_drive(
     drive = db.query(PlacementDrive).filter(PlacementDrive.id == drive_id).first()
     if not drive:
         raise HTTPException(status_code=404, detail="Drive not found")
+    db.add(
+        AuditLog(
+            table_name="placement_drives",
+            record_id=drive.id,
+            action="delete",
+            old_values=_audit_snapshot(
+                {
+                    "company_name": drive.company_name,
+                    "job_role": drive.job_role,
+                    "status": drive.status,
+                }
+            ),
+            changed_by=current_user.username,
+        )
+    )
     db.delete(drive)
     db.commit()
     return {"message": "Drive deleted successfully"}
@@ -251,6 +417,23 @@ def apply_to_drive(
         applied_at=datetime.now(timezone.utc),
     )
     db.add(application)
+    db.flush()
+    db.add(
+        AuditLog(
+            table_name="drive_applications",
+            record_id=application.id,
+            action="create",
+            new_values=_audit_snapshot(
+                {
+                    "drive_id": drive_id,
+                    "student_id": current_user.id,
+                    "status": "applied",
+                    "company_name": drive.company_name,
+                }
+            ),
+            changed_by=current_user.email,
+        )
+    )
     notify_staff(
         db,
         category="drive",
@@ -335,12 +518,45 @@ def update_application(
             detail=f"status must be one of: {', '.join(APPLICATION_STAGES)}",
         )
 
+    if new_status == application.status:
+        return application
+
+    previous_status = application.status
     application.status = new_status
+    db.add(
+        AuditLog(
+            table_name="drive_applications",
+            record_id=application.id,
+            action="update",
+            old_values=_audit_snapshot({"status": previous_status}),
+            new_values=_audit_snapshot({"status": new_status}),
+            changed_by=current_user.username,
+        )
+    )
+
+    drive = application.drive
+    if drive is not None:
+        notify_student(
+            db,
+            student_id=application.student_id,
+            category="drive",
+            event_type="drive_application_updated",
+            title=f"Application update: {drive.company_name}",
+            message=(
+                f"Your application for {drive.job_role or 'the role'} at "
+                f"{drive.company_name} moved from {previous_status} to "
+                f"{new_status}."
+            ),
+            link="/student",
+            severity="success" if new_status == "selected" else "info",
+        )
+
     db.commit()
     db.refresh(application)
     logger.info(
-        "Application %s moved to %s by %s",
+        "Application %s moved from %s to %s by %s",
         application_id,
+        previous_status,
         new_status,
         current_user.username,
     )

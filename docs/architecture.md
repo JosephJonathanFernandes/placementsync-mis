@@ -294,7 +294,7 @@ Every approval and rejection writes an `AuditLog` record (table name, action, ol
 | `test_backup.py` | 6 — DB backup, Excel backup (missing/present), filename, restore docs |
 | `test_error_handling.py` | 7 — 404s, nonexistent approval/reject, Gmail without credentials, health |
 
-**Total: 179 tests** — 174 locally, plus 5 live PostgreSQL checks that skip
+**Total: 184 tests** — 179 locally, plus 5 live PostgreSQL checks that skip
 without a server and run in CI
 
 Phase 21 test files:
@@ -314,6 +314,7 @@ Phase 21 test files:
 | `test_institution_report.py` | Cohort metrics (all years and year-filtered), branch/recruiter tables, package bands, other outcomes, public aggregate whitelist, empty-database safety, PDF export, officer-only analytics |
 | `test_audit_chain.py` | Genesis link, sequential chaining, multi-entry commit chaining, tamper/delete/raw-insert detection, auth requirement |
 | `test_notifications_phase26.py` | Durable staff/student inbox scoping and read state, approval/rejection/offer-response notifications (actor exclusion), offer deadline bands and idempotency, drive eligibility/applied exclusion, reminders permissions, recipient constraint |
+| `test_phase27_enhancements.py` | Register correction role/pending/duplicate guards, audit rows and hash-chain integrity, linked-student correction notice, offer-status filter, drive enum/blank validation and update/application/withdraw audits, student stage notices, withdrawal window/final-stage/re-apply rules, inbox category filter, unread toggle, clear-read scoping |
 
 ## Phase 21 — Portal ↔ register integration
 
@@ -890,7 +891,76 @@ message, relative severity dot, unread highlight) and navigates to the row's
 `link` after marking it read. The student portal adds a **Notifications** tab,
 a header bell with an unread badge and the same per-item/mark-all actions.
 
-## Limitations (after Phase 26)
+## Phase 27 — Register corrections, drive lifecycle and inbox controls
+
+Phase 27 is an enhancement pass over existing features and adds **no migration**
+(code-only from `d4f2a8c1b6e9`). It keeps the rule-based, audited, human-gated
+model intact while closing day-to-day workflow gaps.
+
+### Register corrections
+
+`PATCH /api/records/{record_id}` (`PlacementOfficerUser`) accepts
+`PlacementRecordCorrection`: only `job_role`, `package`, `selection_date` and
+`status` exist on the schema. `approval_status`, student/company links and offer
+lifecycle fields cannot be supplied, so a correction can never re-open or bypass
+the verification gate. Pending or rejected records return 400 and non-officer
+staff get 403 (students are rejected as staff credentials with 401).
+
+Fields use `exclude_unset` semantics: omitted fields are untouched, explicit
+`null` (or blank optional text) clears a field, a blank `status` or empty/no-op
+payload is a 400, and equality is evaluated in UTC for dates. A changed
+`job_role` is checked against the `(student_id, company_id, job_role)` unique
+key and returns 409 before anything is written. An accepted correction writes an
+`AuditLog` row (`table_name="placement_records"`, `action="correct"`, JSON old and
+new values, acting officer) and notifies the linked portal student through
+`find_portal_student` (`record_corrected`, category `verification`). The Register
+page exposes an Edit dialog only to officers/admins (resolved via
+`authService.me()`), sends only changed fields, and keeps the row in sync
+without a full reload.
+
+Register filtering now includes `offer_status` on `GET /api/records` and
+`GET /api/excel/export`. The Register page debounces text filters (300 ms),
+offers an All offer-statuses dropdown, shows the filtered count and a Clear
+filters action, and carries the active filters into the Excel export.
+
+### Drive lifecycle and student withdrawal
+
+`PlacementDriveBase` and `PlacementDriveUpdate` validate `status` against
+`scheduled/ongoing/completed/cancelled`, `job_type` against
+`full_time/internship/both`, and reject a blank `company_name`. Drive create,
+update and delete write `AuditLog` rows; updating `status` or any other field is
+an ordinary audited officer edit, and explicit `null` for required fields is a
+400. Application create, stage change and withdrawal are audited too; stage
+changes notify the student (`drive_application_updated`, category `drive`) and
+re-submitting the same stage is a no-op.
+
+`DELETE /api/drives/{drive_id}/applications/me` (`StudentUserDep`) lets a
+student withdraw only when they have an application, the drive is not
+`completed`/`cancelled`, the application has not reached a final decision
+(`selected`/`rejected`), and `registration_end` (when set) is still in the
+future. Withdrawal deletes the application row (so re-applying stays possible
+while registration is open), writes `action="withdraw"` to the audit log and
+notifies all staff (`drive_application_withdrawn`). The Drives page adds an
+inline status selector with busy state and a full edit dialog (eligibility,
+dates, package, location, job type and round checkboxes); the student portal
+shows the applied stage with a Withdraw action for non-final decisions and
+disables Apply after registration closes.
+
+### Inbox controls
+
+`GET /api/notifications` now accepts `category` (trimmed/lowercased) alongside
+`unread_only`. `POST /api/notifications/{id}/unread` flips one row back to
+unread and clears `read_at`; `DELETE /api/notifications/read` deletes all read
+rows owned by the caller and returns `{deleted, unread}`. All of these use the
+existing `_scoped_query`, so cross-user ids remain 404 and clears are per
+caller. The staff bell adds All/Unread/Verification/Offers/Drives filter chips,
+a per-item read/unread toggle, Clear read and Show all; the student portal
+Notifications tab gets the same filters, mark-unread, clear-read and a
+server-backed Load more (page size grows by 50). The staff hook stores the
+active server filter and refetches when chips change; the student portal keeps
+filter/limit state and resets to 50 on filter change.
+
+## Limitations (after Phase 27)
 
 - Student matching is by name (+ registration number when present); two
   different students with identical names are treated as one. Portal
@@ -961,9 +1031,19 @@ a header bell with an unread badge and the same per-item/mark-all actions.
   endpoints (`verification/summary`, `analytics/offers`). A non-officer role
   sees the cards without counters and no deadlines panel rather than an error.
 - Notifications are in-app only (no email/SMS/push delivery) and have no
-  retention policy: read rows accumulate until an operator prunes them. There
-  are no per-user mute or category preferences; every active officer receives a
-  staff copy of each event.
+  automatic retention policy: read rows accumulate until the recipient uses
+  **Clear read** (permanent, no undo) or an operator prunes them. There are no
+  per-user mute or category preferences; every active officer receives a staff
+  copy of each event.
+- Register corrections are limited to role, package, selection date and status;
+  changing student/company links or approval status is deliberately not possible
+  through that endpoint and would need a separate audited workflow.
+- Withdrawing a drive application deletes the application row so the student can
+  re-apply; the previous pipeline stage remains only in the audit log and a
+  re-applied student starts again at `applied`.
+- Drive status/detail edits notify nobody; students see the change on their next
+  portal load or poll. Only application stage changes create a student
+  notification.
 - The reminder scanner compares UTC calendar dates, so a deadline at 23:00
   local time may already report "today" or "overdue" relative to the server
   date; "days left" is a whole-day bucket, not an hour count. Bands are at most

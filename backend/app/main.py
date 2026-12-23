@@ -96,6 +96,9 @@ app = FastAPI(
     * **Offer Lifecycle**: one-offer / dream-offer policy, student accept/decline, offer analytics
     * **Persistent Notifications**: durable staff/student inbox with read state and live WebSocket refresh
     * **Deadline Reminders**: daily deduplicated offer and drive-registration reminders
+    * **Register Corrections**: officer-only in-place fixes with audit trail and student notice
+    * **Drive Lifecycle**: validated status/job type, edit controls, student withdrawal and re-apply
+    * **Inbox Controls**: category/unread filters, mark-unread, clear-read and load-more
 
     ## Authentication
 
@@ -110,7 +113,7 @@ app = FastAPI(
 
     Open an issue on GitHub for bugs or feature requests.
     """,
-    version="1.0.0-phase26",
+    version="1.0.0-phase27",
     contact={
         "name": "PlacementSync Support",
         "url": "https://github.com/JosephJonathanFernandes/placementsync-mis/issues",
@@ -244,7 +247,7 @@ def custom_openapi():
         return app.openapi_schema
     openapi_schema = get_openapi(
         title="PlacementSync",
-        version="1.0.0-phase26",
+        version="1.0.0-phase27",
         description=app.description,
         routes=app.routes,
         servers=app.servers,

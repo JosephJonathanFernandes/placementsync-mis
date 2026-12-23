@@ -29,10 +29,10 @@ cd backend
 ..\.venv\Scripts\python.exe -m pytest tests/ -q --no-header
 ```
 
-- Local suite: `174 passed, 5 skipped`. The 5 live PostgreSQL tests need
+- Local suite: `179 passed, 5 skipped`. The 5 live PostgreSQL tests need
   `TEST_DATABASE_URL` (CI value:
   `postgresql+psycopg2://placementsync:placementsync@localhost:5432/placementsync_test`),
-  which makes all 179 run.
+  which makes all 184 run.
 - Migrations: `..\.venv\Scripts\python.exe -m alembic revision --autogenerate -m "..."`,
   `... -m alembic upgrade head`, `... -m alembic check`.
 - Schema drift check:
@@ -70,7 +70,7 @@ Docker (repo root, root `.env`): `docker compose up -d --build`.
    student JWTs are not interchangeable.
 7. **Keep claims true.** Test counts live in `README.md`,
    `docs/architecture.md`, and `docs/deployment.md`. Update them only after a
-   real run, and distinguish local (174 + 5 skipped) from CI (179).
+   real run, and distinguish local (179 + 5 skipped) from CI (184).
 
 ## Where to look next
 

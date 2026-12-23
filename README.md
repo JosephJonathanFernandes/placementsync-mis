@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/python-3.12+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115-green)
 ![React](https://img.shields.io/badge/react-18-blue)
-![Tests](https://img.shields.io/badge/tests-179%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-184%20passing-brightgreen)
 
 ## What PlacementSync does
 
@@ -37,6 +37,7 @@ Around that core sits the placement-office workflow:
 19. **Offer lifecycle & one-offer policy** — every approved record moves through `offered → accepted / declined / joined / revoked`. Students accept or decline their own offers in the portal; officers can update any offer in **Offers & Policy**. An opt-in one-offer policy blocks a second active offer unless it clears a dream-offer threshold or delta (checked on student submission, drive application and re-checked at approval, where an officer can override with an audited reason). Offer analytics cover status counts, student-based acceptance/joining rates, branch and company breakdowns and upcoming deadlines, and flow into the institution report, PDF pack and public stats.
 20. **Policy-aware workflow & responsive console** — the verification queue flags policy-blocked submissions before an officer clicks Approve, opens an override dialog with a required audit reason (and a reject dialog with a reason instead of a hardcoded string), and students get a live one-offer policy check while filling the submission form. The dashboard adds quick actions and upcoming offer deadlines; the app shell groups navigation, works on phones with a slide-over menu, and has a toggleable notifications panel with empty state.
 21. **Persistent notifications & deadline reminders** — notifications for both staff and students are stored in the database, so verification outcomes, offer responses, drive applications and offer-letter decisions survive reloads and disconnects. A daily scanner (with an officer-triggered run endpoint) creates deduplicated reminders for offer response deadlines and drive registration closings in 7-day, 3-day, 1-day, due-today and overdue bands; drive reminders go only to eligible verified students who have not applied. The staff bell and the student portal read the same inbox API with per-user scoping and read/unread state.
+22. **Register corrections, drive lifecycle & inbox controls** — officers can correct verified register details (role, package, selection date, status) in place without touching the approval gate; every correction writes an audit row and notifies the linked student. Register filters debounce as you type, add an offer-status filter and carry into the Excel export. Drives validate lifecycle status and job type, expose inline status and edit controls, and let students withdraw and re-apply while registration is open (audited and staff-notified). Both inboxes add category/unread filters, mark-unread, clear-read and load-more.
 
 ## Core principles
 
@@ -62,7 +63,7 @@ Around that core sits the placement-office workflow:
 | Token encryption | cryptography (Fernet) |
 | Excel | pandas, openpyxl |
 | Outbound email | smtplib (selection / offer notifications) |
-| Tests | pytest (174 locally, 179 in CI) |
+| Tests | pytest (179 locally, 184 in CI) |
 
 ## Project structure
 
@@ -81,7 +82,7 @@ placement-sync/
 │   │                         # offer_policy, student_link
 │   ├── alembic/              # migration environment + versions/
 │   ├── alembic.ini
-│   ├── tests/                # 174 local tests (179 in CI)
+│   ├── tests/                # 179 local tests (184 in CI)
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
@@ -111,9 +112,9 @@ placement-sync/
 | **Review Queue** | Original email + extracted students, approve/edit/reject |
 | **Verification** | Student submissions (with per-row one-offer policy preview and audited override/reject dialogs), offer letters and student accounts awaiting an officer decision |
 | **Students** | Roster search/filter, CSV/Excel import with dry-run preview, master data edit, placement history |
-| **Placement Register** | Searchable table of approved records, Excel export, current offer status |
+| **Placement Register** | Searchable table of approved records with debounced filters, offer-status filter, Excel export, and officer-only corrections (audited and student-notified) |
 | **Offers & Policy** | One-offer / dream-offer policy controls, lifecycle KPIs and breakdowns, upcoming deadlines, offer status editor |
-| **Drives** | Drive creation with eligibility rules and per-drive application pipeline |
+| **Drives** | Drive creation with eligibility rules, inline lifecycle status and edit controls, and per-drive application pipeline |
 | **Analytics** | Trends, package bands, branch averages, repeat recruiters, funnel, year comparison |
 | **Institution Report** | Cohort report with year filter, KPI cards, offer outcomes, branch/recruiter tables, PDF download |
 | **Reports** | PDF register / company / branch reports |
@@ -121,7 +122,7 @@ placement-sync/
 | **Public stats** | `/stats` — unauthenticated page showing aggregate placement numbers and offer outcomes only |
 | **Backup** | Database & Excel backup download, restore instructions |
 | **Settings** | Academic year, Excel path, Gmail connection |
-| **Student portal** | `/student` — overview with accept/decline offer actions, submit placement, track applications, apply to drives, upload offer letters, and a notifications tab with unread counter |
+| **Student portal** | `/student` — overview with accept/decline offer actions, submit placement, track applications, apply to drives and withdraw/re-apply while registration is open, upload offer letters, and a notifications tab with filters, mark-unread, clear-read and unread counter |
 
 ## Quick start
 
@@ -197,9 +198,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-**179 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, username-or-email staff login, admin-gated staff registration, WebSocket notification handshakes and verification events, persistent notification inbox scoping/read state, deduplicated deadline reminders (offer bands, drive eligibility and applied-student exclusion), migration integrity (including the audit backfill, Phase 24 defaults and persistent notifications) and PostgreSQL compatibility.
+**184 tests** covering classification, extraction (paragraphs, bullets, HTML tables, forwarded emails, missing fields), Excel generation, database insertion, duplicate detection, approval workflow, audit logs, backup, error handling, student portal submissions and approvals, drive eligibility, analytics aggregation, bulk import aliasing, PDF reports, roster import/dry-run/validation, institution report cohort calculations and public aggregates, audit hash-chain linking and tamper detection, offer lifecycle statuses, one-offer/dream-offer policy enforcement and overrides, verification-queue policy previews, student policy previews, offer analytics, username-or-email staff login, admin-gated staff registration, WebSocket notification handshakes and verification events, persistent notification inbox scoping/read state, deduplicated deadline reminders (offer bands, drive eligibility and applied-student exclusion), Phase 27 register corrections with audit + student notice, drive validation/withdrawal/re-apply, inbox category filters/unread toggle/clear-read scoping, migration integrity (including the audit backfill, Phase 24 defaults and persistent notifications) and PostgreSQL compatibility.
 
-Locally the suite reports `174 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 179 run there.
+Locally the suite reports `179 passed, 5 skipped`: the live PostgreSQL checks need a server and skip without one. CI points `TEST_DATABASE_URL` at its PostgreSQL 15 service and also runs a migration up → down → up cycle, so all 184 run there.
 
 ## Changing the schema
 
@@ -288,6 +289,18 @@ A package that cannot be parsed is blocked when an active offer exists, because 
 
 **Migration.** `d4f2a8c1b6e9` creates `notifications` with its recipient check constraint, dedupe unique constraint and inbox indexes. There is no backfill.
 
+### Register corrections, drive lifecycle and inbox controls (Phase 27)
+
+**Register corrections.** `PATCH /api/records/{id}` (placement officer or admin) edits only `job_role`, `package`, `selection_date` and `status` on an approved record. Omitted fields are untouched, explicit `null` or blank optional text clears a field, an empty payload or a no-op update is rejected with 400, blank status is rejected, and the existing `(student, company, job_role)` uniqueness rule returns 409 on conflict. `approval_status`, student/company links and offer fields cannot be changed through this route, so corrections never bypass the verification gate. Each accepted change writes an `AuditLog` row (`action="correct"`, old/new JSON) and notifies the linked portal student (`record_corrected`, category `verification`).
+
+**Register filters and export.** The Register page debounces company/branch/status filters, adds an offer-status filter, shows a filtered record count and clear button, and passes the active filters to `GET /api/records` and `GET /api/excel/export` (which now also accepts `offer_status`). Officers get an Edit dialog prefilled from the row that sends only changed fields; viewers and students never see it, and the API enforces the same role boundary.
+
+**Drive lifecycle and withdrawal.** Drive schemas validate `status` (`scheduled`, `ongoing`, `completed`, `cancelled`), `job_type` (`full_time`, `internship`, `both`) and a non-blank `company_name`. Drive create/update, application create/stage changes/withdrawals now write audit rows (application stage changes also notify the student). Students can withdraw with `DELETE /api/drives/{drive_id}/applications/me` while the drive is scheduled/ongoing, registration is still open and no final decision (`selected`/`rejected`) exists; withdrawal deletes the application row so re-applying is allowed, logs `action="withdraw"` and notifies staff (`drive_application_withdrawn`). The Drives page adds an inline status selector and a full edit dialog; the student portal shows applied status with a Withdraw button and disables Apply once registration closes.
+
+**Inbox controls.** `GET /api/notifications` accepts `category` alongside `unread_only`, `POST /api/notifications/{id}/unread` moves a row back to unread (clearing `read_at`), and `DELETE /api/notifications/read` permanently deletes only the caller's read rows and returns `{deleted, unread}`. Every endpoint stays scoped through the existing token-aware query, so one user can never see or mutate another's notifications. The staff bell adds All/Unread/Verification/Offers/Drives chips, per-item read/unread toggle, Clear read and Show all; the student Notifications tab adds the same filters, mark-unread, clear-read and server-backed Load more.
+
+**Migration.** Phase 27 adds no schema change; it is a code-only upgrade from `d4f2a8c1b6e9`.
+
 ## Gmail OAuth setup (Phase 2+)
 
 1. Create a Google Cloud project and OAuth 2.0 credentials (Web application).
@@ -310,7 +323,8 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `GET` | `/api/extraction/pending` | List pending review results |
 | `POST` | `/api/extraction/{id}/approve` | Approve extraction (writes to DB) |
 | `POST` | `/api/extraction/{id}/reject` | Reject extraction |
-| `GET` | `/api/records` | List approved placement records |
+| `GET` | `/api/records` | List approved placement records (filters: company, branch, status, offer_status) |
+| `PATCH` | `/api/records/{id}` | Correct an approved record's role/package/selection date/status (officer only, audited, notifies student) |
 | `GET` | `/api/records/stats` | Dashboard statistics with filters |
 | `PATCH` | `/api/records/{id}/offer-status` | Update an approved offer's lifecycle status (officer only) |
 | `GET` | `/api/policy` | Current one-offer / dream-offer policy |
@@ -337,10 +351,12 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `PUT` | `/api/students/{id}` | Update student master data (officer only) |
 | `GET` | `/api/analytics/institution` | Institution-wide cohort report (officer only) |
 | `GET` | `/api/analytics/offers` | Offer lifecycle analytics and deadlines (officer only) |
-| `GET` | `/api/notifications` | My durable notifications (staff or student token) |
+| `GET` | `/api/notifications` | My durable notifications (staff or student token; `unread_only`, `category`, `limit`, `offset`) |
 | `GET` | `/api/notifications/unread-count` | My unread notification count |
 | `POST` | `/api/notifications/{id}/read` | Mark one of my notifications read |
+| `POST` | `/api/notifications/{id}/unread` | Mark one of my notifications unread |
 | `POST` | `/api/notifications/read-all` | Mark all of my notifications read |
+| `DELETE` | `/api/notifications/read` | Delete all of my read notifications (returns deleted and unread counts) |
 | `POST` | `/api/notifications/reminders/run` | Run the deadline reminder scan now (officer only; optional `as_of`) |
 | `WS` | `/api/notifications/ws?token=...` | Real-time staff event stream |
 | `GET` | `/api/public/placement-stats` | Public aggregate-only placement stats (no auth) |
@@ -360,9 +376,11 @@ The app requests only `gmail.readonly` — it never sends, deletes, or modifies 
 | `POST` | `/api/verification/offer-letters/{id}/verify` | Verify an offer letter |
 | `POST` | `/api/verification/students/{id}/verify` | Verify a student account |
 | `GET` | `/api/drives` | List placement drives |
-| `POST` | `/api/drives` | Create a drive (officer) |
+| `POST` | `/api/drives` | Create a drive (officer; validated status/job type/company) |
+| `PUT` | `/api/drives/{id}` | Update a drive's details or lifecycle status (officer, audited) |
 | `POST` | `/api/drives/{id}/apply` | Apply to a drive (student, eligibility checked) |
-| `PATCH` | `/api/drives/{id}/applications/{appId}` | Advance an application |
+| `DELETE` | `/api/drives/{id}/applications/me` | Withdraw my application while registration is open (student, audited, notifies staff) |
+| `PATCH` | `/api/drives/{id}/applications/{appId}` | Advance an application (officer, audited, notifies student) |
 | `GET` | `/api/analytics/dashboard` | Placement analytics |
 | `GET` | `/api/analytics/funnel` | Application funnel |
 | `GET` | `/api/bulk-import/template` | Download a CSV import template |
@@ -404,6 +422,7 @@ See [`docs/architecture.md`](docs/architecture.md) for detailed design decisions
 - [x] Phase 24 - Offer lifecycle tracking, one-offer / dream-offer policy with audited overrides, offer analytics + deadlines (166 tests)
 - [x] Phase 25 - Policy-aware verification dialogs, live student policy preview, dashboard command center, responsive navigation and notification UX (174 tests)
 - [x] Phase 26 - Persistent staff/student notifications, durable inbox API, daily offer and drive deadline reminders, student notifications tab (179 tests)
+- [x] Phase 27 - Register corrections with audit trail + student notice, debounced/offer-status register filters and filtered Excel export, drive validation/lifecycle/edit controls and student withdrawal + re-apply, inbox category/unread filters, mark-unread, clear-read and load-more (184 tests)
 
 ### Verified-not-stubbed
 

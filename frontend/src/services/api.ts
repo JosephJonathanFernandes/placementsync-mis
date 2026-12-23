@@ -6,6 +6,7 @@ import type {
   ExtractionResultOut,
   ApprovalAction,
   PlacementRecordWithDetails,
+  PlacementRecordCorrection,
   DashboardStats,
   GmailConnectionStatus,
   GmailProcessSummary,
@@ -44,6 +45,7 @@ import type {
   OfferStatusUpdate,
   StudentPolicyCheck,
   NotificationItem,
+  NotificationListParams,
   ReminderRunSummary,
 } from "@/types";
 
@@ -177,6 +179,9 @@ export const recordsService = {
     company?: string;
     branch?: string;
     status?: string;
+    offer_status?: string;
+    skip?: number;
+    limit?: number;
   }) => api.get<PlacementRecordWithDetails[]>("/records", { params }),
   stats: (params?: {
     company?: string;
@@ -185,6 +190,8 @@ export const recordsService = {
     date_from?: string;
     date_to?: string;
   }) => api.get<DashboardStats>("/records/stats", { params }),
+  correct: (id: number, data: PlacementRecordCorrection) =>
+    api.patch<PlacementRecordWithDetails>(`/records/${id}`, data),
   updateOfferStatus: (id: number, data: OfferStatusUpdate) =>
     api.patch<OfferStatusResponse>(`/records/${id}/offer-status`, data),
 };
@@ -206,7 +213,12 @@ export const policyService = {
 // ---------------------------------------------------------------------------
 
 export const excelService = {
-  export: () => api.get("/excel/export", { responseType: "blob" }),
+  export: (params?: {
+    company?: string;
+    branch?: string;
+    status?: string;
+    offer_status?: string;
+  }) => api.get("/excel/export", { params, responseType: "blob" }),
   download: () => api.get("/excel/download", { responseType: "blob" }),
 };
 
@@ -517,12 +529,16 @@ export const studentService = {
 // ---------------------------------------------------------------------------
 
 export const notificationService = {
-  list: (params?: { unread_only?: boolean; limit?: number; offset?: number }) =>
+  list: (params?: NotificationListParams) =>
     api.get<NotificationItem[]>("/notifications", { params }),
   unreadCount: () => api.get<{ unread: number }>("/notifications/unread-count"),
   markRead: (id: number) => api.post<NotificationItem>(`/notifications/${id}/read`),
+  markUnread: (id: number) =>
+    api.post<NotificationItem>(`/notifications/${id}/unread`),
   markAllRead: () =>
     api.post<{ updated: number; unread: number }>("/notifications/read-all"),
+  clearRead: () =>
+    api.delete<{ deleted: number; unread: number }>("/notifications/read"),
   runReminders: (asOf?: string) =>
     api.post<ReminderRunSummary>("/notifications/reminders/run", null, {
       params: asOf ? { as_of: asOf } : {},
@@ -530,13 +546,17 @@ export const notificationService = {
 };
 
 export const studentNotificationService = {
-  list: (params?: { unread_only?: boolean; limit?: number; offset?: number }) =>
+  list: (params?: NotificationListParams) =>
     studentApi.get<NotificationItem[]>("/notifications", { params }),
   unreadCount: () => studentApi.get<{ unread: number }>("/notifications/unread-count"),
   markRead: (id: number) =>
     studentApi.post<NotificationItem>(`/notifications/${id}/read`),
+  markUnread: (id: number) =>
+    studentApi.post<NotificationItem>(`/notifications/${id}/unread`),
   markAllRead: () =>
     studentApi.post<{ updated: number; unread: number }>("/notifications/read-all"),
+  clearRead: () =>
+    studentApi.delete<{ deleted: number; unread: number }>("/notifications/read"),
 };
 
 // ---------------------------------------------------------------------------
@@ -554,6 +574,10 @@ export const driveService = {
   studentOpen: () => studentApi.get<Drive[]>("/drives/open"),
   apply: (driveId: number) =>
     studentApi.post<DriveApplication>(`/drives/${driveId}/apply`),
+  withdraw: (driveId: number) =>
+    studentApi.delete<{ message: string; drive_id: number }>(
+      `/drives/${driveId}/applications/me`,
+    ),
   myApplications: () =>
     studentApi.get<DriveApplication[]>("/drives/my/applications"),
 

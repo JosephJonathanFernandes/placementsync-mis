@@ -7,12 +7,14 @@ student's). The WebSocket remains staff-only; students pick up new entries when
 the portal polls the REST endpoints.
 
 Endpoints:
-    GET  /api/notifications                    - List my notifications
-    GET  /api/notifications/unread-count       - Unread counter
-    POST /api/notifications/{id}/read          - Mark one as read
-    POST /api/notifications/read-all           - Mark every unread entry as read
-    POST /api/notifications/reminders/run      - Run the reminder scan (officer)
-    WS   /api/notifications/ws                 - Real-time staff events
+    GET    /api/notifications                    - List my notifications (filter by category/unread)
+    GET    /api/notifications/unread-count       - Unread counter
+    POST   /api/notifications/{id}/read          - Mark one as read
+    POST   /api/notifications/{id}/unread        - Mark one as unread
+    POST   /api/notifications/read-all           - Mark every unread entry as read
+    DELETE /api/notifications/read               - Delete my read entries
+    POST   /api/notifications/reminders/run      - Run the reminder scan (officer)
+    WS     /api/notifications/ws                 - Real-time staff events
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from app.models.user import User
 from app.services.notification_service.service import manager
 from app.services.notification_service.store import (
     mark_read,
+    mark_unread,
     serialize_notification,
 )
 from app.services.reminder_service import generate_reminders
@@ -58,6 +61,7 @@ def _scoped_query(db: Session, actor: Actor):
 def list_notifications(
     current_user: AnyUser,
     unread_only: bool = Query(False),
+    category: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -65,6 +69,8 @@ def list_notifications(
     query = _scoped_query(db, current_user)
     if unread_only:
         query = query.filter(Notification.is_read.is_(False))
+    if category:
+        query = query.filter(Notification.category == category.strip().lower())
     rows = (
         query.order_by(Notification.created_at.desc(), Notification.id.desc())
         .offset(offset)
@@ -152,6 +158,48 @@ def mark_notification_read(
     db.commit()
     db.refresh(notification)
     return serialize_notification(notification)
+
+
+@router.post(
+    "/{notification_id}/unread",
+    summary="Mark one of my notifications as unread",
+)
+def mark_notification_unread(
+    current_user: AnyUser,
+    notification_id: int,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    notification = (
+        _scoped_query(db, current_user)
+        .filter(Notification.id == notification_id)
+        .first()
+    )
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    mark_unread(notification)
+    db.commit()
+    db.refresh(notification)
+    return serialize_notification(notification)
+
+
+@router.delete("/read", summary="Delete all of my read notifications")
+def clear_read_notifications(
+    current_user: AnyUser,
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    deleted = (
+        _scoped_query(db, current_user)
+        .filter(Notification.is_read.is_(True))
+        .delete(synchronize_session=False)
+    )
+    db.commit()
+    unread = (
+        _scoped_query(db, current_user)
+        .filter(Notification.is_read.is_(False))
+        .with_entities(func.count(Notification.id))
+        .scalar()
+    )
+    return {"deleted": int(deleted or 0), "unread": int(unread or 0)}
 
 
 # ---------------------------------------------------------------------------

@@ -242,6 +242,11 @@ head` on startup when `AUTO_MIGRATE=true`, or run it yourself) and rebuild the
 frontend (`npm run build`). The reminder scanner starts automatically after
 migration; set `REMINDERS_ENABLED=false` to deploy without it.
 
+Phase 27 (register corrections, drive lifecycle/withdrawal and inbox controls)
+adds **no migration**; it is a code-only upgrade from `d4f2a8c1b6e9`. Deploy
+the backend and rebuild the frontend (`npm run build`). No data changes or
+backfill are needed.
+
 ### Existing databases (created before migrations existed)
 
 A database created by the old `create_all` path has all the tables but no
@@ -312,7 +317,7 @@ GitHub Actions runs on every push to `main`:
 
 - **Backend**: installs dependencies, applies every migration to the PostgreSQL
   service, downgrades back to base, re-applies, asserts the result matches the
-  models, then runs the **179** tests — the 174-test SQLite suite plus 5 live
+  models, then runs the **184** tests — the 179-test SQLite suite plus 5 live
   PostgreSQL checks against `postgres:15-alpine` (`TEST_DATABASE_URL`)
 - **Frontend**: installs dependencies, runs `tsc` type-check and a production build
 

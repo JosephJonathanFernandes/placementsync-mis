@@ -202,3 +202,11 @@ def mark_read(notification: Notification, when: datetime | None = None) -> None:
         return
     notification.is_read = True
     notification.read_at = when or datetime.now(timezone.utc)
+
+
+def mark_unread(notification: Notification) -> None:
+    """Move one notification back to unread (idempotent)."""
+    if not notification.is_read:
+        return
+    notification.is_read = False
+    notification.read_at = None

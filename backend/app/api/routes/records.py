@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -13,16 +14,21 @@ from sqlalchemy.orm import Session, joinedload
 from app.api.deps import CurrentUser, PlacementOfficerUser
 from app.core.database import get_db
 from app.core.logging import logger
+from app.models.audit_log import AuditLog
 from app.models.company import Company
 from app.models.extraction_result import ExtractionResult
 from app.models.placement_record import PlacementRecord
 from app.models.student import Student
 from app.schemas.offer import OfferStatusResponse, OfferStatusUpdate
 from app.schemas.placement_record import (
+    PlacementRecordCorrection,
     PlacementRecordOut,
     PlacementRecordWithDetails,
 )
+from app.services.drive_eligibility import as_utc
+from app.services.notification_service.store import notify_student
 from app.services.offer_policy import OFFER_STATUSES, apply_offer_status
+from app.services.student_link import find_portal_student
 
 router = APIRouter(prefix="/api/records", tags=["records"])
 
@@ -39,6 +45,7 @@ def list_records(
     company: str | None = Query(None),
     branch: str | None = Query(None),
     status: str | None = Query(None),
+    offer_status: str | None = Query(None),
     db: Session = Depends(get_db),
 ) -> list[PlacementRecordWithDetails]:
     query = (
@@ -59,6 +66,10 @@ def list_records(
         )
     if status:
         query = query.filter(PlacementRecord.status == status)
+    if offer_status:
+        query = query.filter(
+            PlacementRecord.offer_status == offer_status.strip().lower()
+        )
 
     records = (
         query.order_by(PlacementRecord.created_at.desc())
@@ -268,6 +279,168 @@ def update_offer_status(
         offer_status_updated_at=record.offer_status_updated_at,
         offer_status_updated_by=record.offer_status_updated_by,
     )
+
+
+def _correction_display(value: object) -> str:
+    """Human-readable value for the student notification message."""
+    if value is None:
+        return "not set"
+    if isinstance(value, datetime):
+        return as_utc(value).date().isoformat()
+    return str(value)
+
+
+@router.patch(
+    "/{record_id}",
+    response_model=PlacementRecordWithDetails,
+    summary="Correct an approved placement record (placement officer only)",
+)
+def correct_record(
+    current_user: PlacementOfficerUser,
+    record_id: int,
+    payload: PlacementRecordCorrection,
+    db: Session = Depends(get_db),
+) -> PlacementRecordWithDetails:
+    """Fix a verified register row without changing its approval state.
+
+    Only role, package, selection date and status are editable. Every accepted
+    correction writes an audit row with the old and new values (feeding the
+    existing hash chain) and notifies the linked portal student. Student and
+    company links, offer lifecycle fields, and ``approval_status`` are not
+    editable here, so a correction never re-opens the verification gate.
+    """
+    record = (
+        db.query(PlacementRecord)
+        .options(
+            joinedload(PlacementRecord.student),
+            joinedload(PlacementRecord.company),
+        )
+        .filter(PlacementRecord.id == record_id)
+        .first()
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Placement record not found")
+    if record.approval_status != "approved":
+        raise HTTPException(
+            status_code=400,
+            detail="Only approved placement records can be corrected",
+        )
+
+    editable = ("job_role", "package", "selection_date", "status")
+    provided = [field for field in payload.model_fields_set if field in editable]
+    if not provided:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    old_values: dict[str, object] = {}
+    new_values: dict[str, object] = {}
+    record_values: dict[str, object] = {}
+    for field in provided:
+        value = getattr(payload, field)
+        old_value = getattr(record, field)
+
+        if field == "selection_date":
+            if value is None:
+                if old_value is None:
+                    continue
+            elif old_value is not None and as_utc(value) == as_utc(old_value):
+                continue
+        else:
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "status":
+                if not value:
+                    raise HTTPException(
+                        status_code=400, detail="status cannot be blank"
+                    )
+            elif value == "":
+                # Empty optional text means "clear this field".
+                value = None
+            if value == old_value:
+                continue
+
+        old_values[field] = (
+            old_value.isoformat() if isinstance(old_value, datetime) else old_value
+        )
+        new_values[field] = (
+            value.isoformat() if isinstance(value, datetime) else value
+        )
+        record_values[field] = value
+
+    if not new_values:
+        raise HTTPException(status_code=400, detail="No changes to save")
+
+    if "job_role" in record_values and record_values["job_role"] is not None:
+        conflict = (
+            db.query(PlacementRecord)
+            .filter(
+                PlacementRecord.student_id == record.student_id,
+                PlacementRecord.company_id == record.company_id,
+                PlacementRecord.id != record.id,
+                PlacementRecord.job_role == record_values["job_role"],
+            )
+            .first()
+        )
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Another placement record already exists for this student "
+                    "at this company with the same role"
+                ),
+            )
+
+    for field, value in record_values.items():
+        setattr(record, field, value)
+
+    db.add(
+        AuditLog(
+            table_name="placement_records",
+            record_id=record.id,
+            action="correct",
+            old_values=json.dumps(old_values),
+            new_values=json.dumps(new_values),
+            changed_by=current_user.username,
+        )
+    )
+
+    company_name = record.company.name if record.company else "your company"
+    portal_student = (
+        find_portal_student(db, record.student) if record.student else None
+    )
+    if portal_student is not None:
+        labels = {
+            "job_role": "role",
+            "package": "package",
+            "selection_date": "selection date",
+            "status": "status",
+        }
+        parts = [
+            f"{labels[field]} {_correction_display(record_values[field])}"
+            for field in new_values
+        ]
+        notify_student(
+            db,
+            student_id=portal_student.id,
+            category="verification",
+            event_type="record_corrected",
+            title=f"Placement record updated: {company_name}",
+            message=(
+                f"The placement office corrected your record at {company_name}: "
+                + ", ".join(parts)
+                + "."
+            ),
+            link="/student",
+        )
+
+    db.commit()
+    db.refresh(record)
+    logger.info(
+        "Placement record %s corrected by %s: %s",
+        record.id,
+        current_user.username,
+        ", ".join(new_values),
+    )
+    return _to_with_details(record)
 
 
 @router.get(

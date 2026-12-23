@@ -6,12 +6,14 @@ import {
   Bell,
   Building2,
   CheckCircle2,
+  Circle,
   Clock3,
   FileUp,
   GraduationCap,
   Loader2,
   LogOut,
   Send,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import { OfferStatusBadge } from "@/components/OfferStatusBadge";
@@ -64,13 +66,22 @@ export function StudentPortal() {
   const [letters, setLetters] = useState<OfferLetter[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationFilter, setNotificationFilter] = useState<{
+    unreadOnly?: boolean;
+    category?: string;
+  }>({});
+  const [notificationLimit, setNotificationLimit] = useState(50);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refreshNotifications = useCallback(async () => {
     try {
       const [listRes, countRes] = await Promise.all([
-        studentNotificationService.list({ limit: 50 }),
+        studentNotificationService.list({
+          limit: notificationLimit,
+          unread_only: notificationFilter.unreadOnly || undefined,
+          category: notificationFilter.category || undefined,
+        }),
         studentNotificationService.unreadCount(),
       ]);
       setNotifications(listRes.data);
@@ -78,7 +89,7 @@ export function StudentPortal() {
     } catch {
       // A later poll or the next full refresh will retry.
     }
-  }, []);
+  }, [notificationFilter, notificationLimit]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -93,8 +104,6 @@ export function StudentPortal() {
         drivesRes,
         appsRes,
         lettersRes,
-        notificationsRes,
-        unreadRes,
       ] = await Promise.all([
         studentService.profile(),
         studentService.dashboard(),
@@ -104,8 +113,6 @@ export function StudentPortal() {
         driveService.studentOpen(),
         driveService.myApplications(),
         studentService.offerLetters(),
-        studentNotificationService.list({ limit: 50 }),
-        studentNotificationService.unreadCount(),
       ]);
       setProfile(profileRes.data);
       setDashboard(dashboardRes.data);
@@ -115,8 +122,6 @@ export function StudentPortal() {
       setDrives(drivesRes.data);
       setMyApplications(appsRes.data);
       setLetters(lettersRes.data);
-      setNotifications(notificationsRes.data);
-      setUnreadNotifications(unreadRes.data.unread);
     } catch (err: any) {
       if (err?.response?.status !== 401) {
         setError("Could not load your portal. Try refreshing the page.");
@@ -136,13 +141,23 @@ export function StudentPortal() {
 
   // Students have no WebSocket; poll their durable inbox while the portal is
   // open so deadline reminders and verification outcomes show up promptly.
+  // Refetches whenever the inbox filter or page size changes.
   useEffect(() => {
     if (!getStudentToken()) return;
+    void refreshNotifications();
     const timer = window.setInterval(() => {
       void refreshNotifications();
     }, 60_000);
     return () => window.clearInterval(timer);
   }, [refreshNotifications]);
+
+  const changeNotificationFilter = (next: {
+    unreadOnly?: boolean;
+    category?: string;
+  }) => {
+    setNotificationLimit(50);
+    setNotificationFilter(next);
+  };
 
   const markNotificationRead = async (id: number) => {
     const target = notifications.find((item) => item.id === id);
@@ -150,9 +165,25 @@ export function StudentPortal() {
     try {
       const { data } = await studentNotificationService.markRead(id);
       setNotifications((prev) =>
-        prev.map((item) => (item.id === id ? data : item)),
+        notificationFilter.unreadOnly
+          ? prev.filter((item) => item.id !== id)
+          : prev.map((item) => (item.id === id ? data : item)),
       );
       setUnreadNotifications((prev) => Math.max(0, prev - 1));
+    } catch {
+      void refreshNotifications();
+    }
+  };
+
+  const markNotificationUnread = async (id: number) => {
+    const target = notifications.find((item) => item.id === id);
+    if (!target || !target.is_read) return;
+    try {
+      const { data } = await studentNotificationService.markUnread(id);
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === id ? data : item)),
+      );
+      setUnreadNotifications((prev) => prev + 1);
     } catch {
       void refreshNotifications();
     }
@@ -162,7 +193,13 @@ export function StudentPortal() {
     try {
       await studentNotificationService.markAllRead();
       setNotifications((prev) =>
-        prev.map((item) => ({ ...item, is_read: true })),
+        notificationFilter.unreadOnly
+          ? []
+          : prev.map((item) => ({
+              ...item,
+              is_read: true,
+              read_at: item.read_at ?? new Date().toISOString(),
+            })),
       );
       setUnreadNotifications(0);
     } catch {
@@ -170,10 +207,15 @@ export function StudentPortal() {
     }
   };
 
-  const appliedDriveIds = useMemo(
-    () => new Set(myApplications.map((application) => application.drive_id)),
-    [myApplications],
-  );
+  const clearReadNotifications = async () => {
+    try {
+      const { data } = await studentNotificationService.clearRead();
+      setNotifications((prev) => prev.filter((item) => !item.is_read));
+      setUnreadNotifications(data.unread);
+    } catch {
+      void refreshNotifications();
+    }
+  };
 
   const logout = () => {
     removeStudentSession();
@@ -284,7 +326,6 @@ export function StudentPortal() {
       {tab === "drives" && (
         <Drives
           drives={drives}
-          appliedDriveIds={appliedDriveIds}
           myApplications={myApplications}
           onApplied={refresh}
         />
@@ -294,8 +335,14 @@ export function StudentPortal() {
         <NotificationsPanel
           notifications={notifications}
           unreadCount={unreadNotifications}
+          filter={notificationFilter}
+          onFilterChange={changeNotificationFilter}
           onMarkRead={(id) => void markNotificationRead(id)}
+          onMarkUnread={(id) => void markNotificationUnread(id)}
           onMarkAllRead={() => void markAllNotificationsRead()}
+          onClearRead={() => void clearReadNotifications()}
+          hasMore={notifications.length >= notificationLimit}
+          onLoadMore={() => setNotificationLimit((prev) => prev + 50)}
         />
       )}
     </Shell>
@@ -945,25 +992,51 @@ function Applications({
 
 function Drives({
   drives,
-  appliedDriveIds,
   myApplications,
   onApplied,
 }: {
   drives: Drive[];
-  appliedDriveIds: Set<number>;
   myApplications: DriveApplication[];
   onApplied: () => void;
 }) {
   const [message, setMessage] = useState<string | null>(null);
+  const [busyDriveId, setBusyDriveId] = useState<number | null>(null);
+  const FINAL_STAGES = ["selected", "rejected"];
 
   async function apply(driveId: number) {
     setMessage(null);
+    setBusyDriveId(driveId);
     try {
       await driveService.apply(driveId);
       onApplied();
     } catch (err: any) {
       const detail = err?.response?.data?.detail;
       setMessage(typeof detail === "string" ? detail : "Could not apply to this drive.");
+    } finally {
+      setBusyDriveId(null);
+    }
+  }
+
+  async function withdraw(driveId: number, companyName: string) {
+    if (
+      !window.confirm(
+        `Withdraw your application for ${companyName}? You can re-apply while registration is open.`,
+      )
+    ) {
+      return;
+    }
+    setMessage(null);
+    setBusyDriveId(driveId);
+    try {
+      await driveService.withdraw(driveId);
+      onApplied();
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      setMessage(
+        typeof detail === "string" ? detail : "Could not withdraw your application.",
+      );
+    } finally {
+      setBusyDriveId(null);
     }
   }
 
@@ -983,40 +1056,70 @@ function Drives({
       {drives.length === 0 ? (
         <div className="panel p-6 text-sm text-gray-500">No open drives right now.</div>
       ) : (
-        drives.map((drive) => (
-          <div key={drive.id} className="panel p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="text-lg font-semibold">{drive.company_name}</p>
-                <p className="text-sm text-gray-500">
-                  {drive.job_role ?? "Role to be announced"}
-                  {drive.package_max ? ` · up to ${drive.package_max} LPA` : ""}
-                  {drive.job_location ? ` · ${drive.job_location}` : ""}
-                </p>
-                <p className="mt-1 text-xs text-gray-500">
-                  {drive.min_cgpa ? `Min CGPA ${drive.min_cgpa}` : "No CGPA cut-off"}
-                  {drive.eligible_branches ? ` · ${drive.eligible_branches}` : ""}
-                  {drive.registration_end
-                    ? ` · apply by ${new Date(drive.registration_end).toLocaleDateString()}`
-                    : ""}
-                </p>
+        drives.map((drive) => {
+          const status = statusByDrive.get(drive.id);
+          const registrationClosed = Boolean(
+            drive.registration_end && new Date(drive.registration_end).getTime() < Date.now(),
+          );
+          const canWithdraw = Boolean(
+            status && !FINAL_STAGES.includes(status) && !registrationClosed,
+          );
+          return (
+            <div key={drive.id} className="panel p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-lg font-semibold">{drive.company_name}</p>
+                  <p className="text-sm text-gray-500">
+                    {drive.job_role ?? "Role to be announced"}
+                    {drive.package_max ? ` · up to ${drive.package_max} LPA` : ""}
+                    {drive.job_location ? ` · ${drive.job_location}` : ""}
+                    {drive.job_type ? ` · ${drive.job_type.replace("_", " ")}` : ""}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {drive.min_cgpa ? `Min CGPA ${drive.min_cgpa}` : "No CGPA cut-off"}
+                    {drive.eligible_branches ? ` · ${drive.eligible_branches}` : ""}
+                    {drive.registration_end
+                      ? ` · apply by ${new Date(drive.registration_end).toLocaleString()}`
+                      : ""}
+                  </p>
+                </div>
+                {status ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                      {status}
+                    </span>
+                    {canWithdraw && (
+                      <button
+                        type="button"
+                        className="btn-outline px-3 py-1 text-xs"
+                        disabled={busyDriveId === drive.id}
+                        onClick={() => void withdraw(drive.id, drive.company_name)}
+                      >
+                        {busyDriveId === drive.id ? (
+                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                          <XCircle className="mr-1 h-3 w-3" />
+                        )}
+                        Withdraw
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    className="btn-primary"
+                    disabled={registrationClosed || busyDriveId === drive.id}
+                    onClick={() => void apply(drive.id)}
+                  >
+                    {busyDriveId === drive.id && (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {registrationClosed ? "Registration closed" : "Apply"}
+                  </button>
+                )}
               </div>
-              {statusByDrive.has(drive.id) ? (
-                <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-                  {statusByDrive.get(drive.id)}
-                </span>
-              ) : (
-                <button
-                  className="btn-primary"
-                  disabled={appliedDriveIds.has(drive.id)}
-                  onClick={() => apply(drive.id)}
-                >
-                  Apply
-                </button>
-              )}
             </div>
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );
@@ -1147,14 +1250,65 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function NotificationsPanel({
   notifications,
   unreadCount,
+  filter,
+  onFilterChange,
   onMarkRead,
+  onMarkUnread,
   onMarkAllRead,
+  onClearRead,
+  hasMore,
+  onLoadMore,
 }: {
   notifications: NotificationItem[];
   unreadCount: number;
+  filter: { unreadOnly?: boolean; category?: string };
+  onFilterChange: (next: { unreadOnly?: boolean; category?: string }) => void;
   onMarkRead: (id: number) => void;
+  onMarkUnread: (id: number) => void;
   onMarkAllRead: () => void;
+  onClearRead: () => void;
+  hasMore: boolean;
+  onLoadMore: () => void;
 }) {
+  const filters = [
+    {
+      key: "all",
+      label: "All",
+      active: !filter.unreadOnly && !filter.category,
+      apply: () => onFilterChange({}),
+    },
+    {
+      key: "unread",
+      label: "Unread",
+      active: Boolean(filter.unreadOnly && !filter.category),
+      apply: () => onFilterChange({ unreadOnly: true }),
+    },
+    {
+      key: "verification",
+      label: "Verification",
+      active: filter.category === "verification" && !filter.unreadOnly,
+      apply: () =>
+        onFilterChange(
+          filter.category === "verification" ? {} : { category: "verification" },
+        ),
+    },
+    {
+      key: "offer",
+      label: "Offers",
+      active: filter.category === "offer" && !filter.unreadOnly,
+      apply: () =>
+        onFilterChange(filter.category === "offer" ? {} : { category: "offer" }),
+    },
+    {
+      key: "drive",
+      label: "Drives",
+      active: filter.category === "drive" && !filter.unreadOnly,
+      apply: () =>
+        onFilterChange(filter.category === "drive" ? {} : { category: "drive" }),
+    },
+  ];
+  const hasRead = notifications.some((notification) => notification.is_read);
+
   return (
     <section className="panel p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -1164,80 +1318,151 @@ function NotificationsPanel({
             Approval outcomes, offer responses and deadline reminders for your account.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onMarkAllRead}
-          disabled={unreadCount === 0}
-          className="btn-outline text-xs disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Mark all read
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onMarkAllRead}
+            disabled={unreadCount === 0}
+            className="btn-outline text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Mark all read
+          </button>
+          <button
+            type="button"
+            onClick={onClearRead}
+            disabled={!hasRead}
+            className="btn-outline text-xs disabled:cursor-not-allowed disabled:opacity-50"
+            title="Delete every read notification from your inbox"
+          >
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Clear read
+          </button>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter notifications">
+        {filters.map((chip) => (
+          <button
+            key={chip.key}
+            type="button"
+            onClick={chip.apply}
+            aria-pressed={chip.active}
+            className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+              chip.active
+                ? "bg-indigo-100 text-indigo-700"
+                : "bg-gray-50 text-gray-500 hover:bg-gray-100"
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
       </div>
 
       {notifications.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 px-4 py-10 text-center">
           <Bell className="mx-auto h-6 w-6 text-gray-300" />
-          <p className="mt-2 text-sm font-medium text-gray-600">No notifications yet</p>
+          <p className="mt-2 text-sm font-medium text-gray-600">
+            {filter.unreadOnly
+              ? "No unread notifications"
+              : filter.category
+                ? "Nothing in this category yet"
+                : "No notifications yet"}
+          </p>
           <p className="mt-0.5 text-xs text-gray-400">
-            Updates about your submissions, offers and drives will appear here.
+            {filter.unreadOnly
+              ? "You're all caught up."
+              : "Updates about your submissions, offers and drives will appear here."}
           </p>
         </div>
       ) : (
-        <ul className="space-y-2">
-          {notifications.map((notification) => {
-            const urgent =
-              notification.severity === "warning" || notification.severity === "critical";
-            const positive = notification.severity === "success";
-            return (
-              <li key={notification.id}>
-                <button
-                  type="button"
-                  onClick={() => onMarkRead(notification.id)}
-                  className={`flex w-full items-start gap-3 rounded-lg border px-4 py-3 text-left transition-colors ${
-                    notification.is_read
-                      ? "border-gray-100 bg-white hover:bg-gray-50"
-                      : "border-indigo-100 bg-indigo-50/50 hover:bg-indigo-50"
-                  }`}
-                >
-                  <span
-                    className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+        <>
+          <ul className="space-y-2">
+            {notifications.map((notification) => {
+              const urgent =
+                notification.severity === "warning" || notification.severity === "critical";
+              const positive = notification.severity === "success";
+              return (
+                <li key={notification.id}>
+                  <div
+                    className={`flex items-start gap-2 rounded-lg border px-4 py-3 transition-colors ${
                       notification.is_read
-                        ? "bg-transparent"
-                        : urgent
-                          ? "bg-amber-500"
-                          : positive
-                            ? "bg-emerald-500"
-                            : "bg-indigo-500"
+                        ? "border-gray-100 bg-white hover:bg-gray-50"
+                        : "border-indigo-100 bg-indigo-50/50 hover:bg-indigo-50"
                     }`}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span
-                      className={`block text-sm ${
-                        notification.is_read
-                          ? "font-medium text-gray-700"
-                          : "font-semibold text-gray-900"
-                      }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onMarkRead(notification.id)}
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
                     >
-                      {notification.title}
-                    </span>
-                    <span className="mt-0.5 block text-xs leading-relaxed text-gray-600">
-                      {notification.message}
-                    </span>
-                    <span className="mt-1 block text-[11px] text-gray-400">
-                      {new Date(notification.created_at).toLocaleString()}
-                      {!notification.is_read && (
-                        <span className="ml-2 font-semibold text-indigo-600">
-                          Click to mark read
+                      <span
+                        className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                          notification.is_read
+                            ? "bg-transparent"
+                            : urgent
+                              ? "bg-amber-500"
+                              : positive
+                                ? "bg-emerald-500"
+                                : "bg-indigo-500"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block text-sm ${
+                            notification.is_read
+                              ? "font-medium text-gray-700"
+                              : "font-semibold text-gray-900"
+                          }`}
+                        >
+                          {notification.title}
                         </span>
+                        <span className="mt-0.5 block text-xs leading-relaxed text-gray-600">
+                          {notification.message}
+                        </span>
+                        <span className="mt-1 block text-[11px] text-gray-400">
+                          {new Date(notification.created_at).toLocaleString()}
+                          {!notification.is_read && (
+                            <span className="ml-2 font-semibold text-indigo-600">
+                              Click to mark read
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        notification.is_read
+                          ? onMarkUnread(notification.id)
+                          : onMarkRead(notification.id)
+                      }
+                      aria-label={
+                        notification.is_read ? "Mark as unread" : "Mark as read"
+                      }
+                      title={notification.is_read ? "Mark as unread" : "Mark as read"}
+                      className="mt-0.5 shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-white hover:text-indigo-600"
+                    >
+                      {notification.is_read ? (
+                        <Circle className="h-3.5 w-3.5" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
                       )}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {hasMore && (
+            <button
+              type="button"
+              onClick={onLoadMore}
+              className="btn-outline mt-3 w-full justify-center text-xs"
+            >
+              Load more
+            </button>
+          )}
+        </>
       )}
     </section>
   );

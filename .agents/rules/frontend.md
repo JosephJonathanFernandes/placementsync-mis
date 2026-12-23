@@ -27,6 +27,7 @@ description: "React 18 + TypeScript + Vite + Tailwind conventions and staff/stud
 - Docker nginx (`frontend/nginx.conf`) must keep the `/api` proxy (including
   the WebSocket upgrade) and the SPA history fallback.
 - The notification WebSocket URL is derived at runtime (`VITE_WS_URL`
-  overrides). The bell is in-memory and can miss events while disconnected.
+  overrides). The bell reads the durable inbox API and treats the WebSocket as
+  a refresh signal; polling covers reconnects and disconnected periods.
 - Never display another student's data, and never hardcode a base URL other
   than `/api`.

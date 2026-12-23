@@ -4,7 +4,9 @@ import {
   BarChart3,
   Bell,
   CalendarDays,
+  CheckCircle2,
   ChevronRight,
+  Circle,
   ClipboardList,
   ExternalLink,
   FileText,
@@ -167,15 +169,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<{ username: string; role?: string } | null>(readStoredUser);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationCategory, setNotificationCategory] = useState("");
+  const [notificationsUnreadOnly, setNotificationsUnreadOnly] = useState(false);
+  const [showAllNotifications, setShowAllNotifications] = useState(false);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
   const {
     notifications,
     unreadCount,
     connected,
+    setFilter,
     refresh,
     markOneAsRead,
+    markOneAsUnread,
     markAllAsRead,
+    clearRead,
   } = useNotifications();
+
+  // Keep the durable inbox filter in sync with the bell's filter chips.
+  useEffect(() => {
+    setFilter({
+      unreadOnly: notificationsUnreadOnly || undefined,
+      category: notificationCategory || undefined,
+    });
+    setShowAllNotifications(false);
+  }, [notificationsUnreadOnly, notificationCategory, setFilter]);
 
   // The login response only carries a token, so fetch the profile once and
   // cache just the display fields alongside the token.
@@ -255,6 +272,61 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const notificationFilters = [
+    {
+      key: "all",
+      label: "All",
+      active: !notificationsUnreadOnly && !notificationCategory,
+      apply: () => {
+        setNotificationsUnreadOnly(false);
+        setNotificationCategory("");
+      },
+    },
+    {
+      key: "unread",
+      label: "Unread",
+      active: notificationsUnreadOnly && !notificationCategory,
+      apply: () => {
+        setNotificationsUnreadOnly(true);
+        setNotificationCategory("");
+      },
+    },
+    {
+      key: "verification",
+      label: "Verification",
+      active: notificationCategory === "verification",
+      apply: () => {
+        setNotificationsUnreadOnly(false);
+        setNotificationCategory((current) =>
+          current === "verification" ? "" : "verification",
+        );
+      },
+    },
+    {
+      key: "offer",
+      label: "Offers",
+      active: notificationCategory === "offer",
+      apply: () => {
+        setNotificationsUnreadOnly(false);
+        setNotificationCategory((current) => (current === "offer" ? "" : "offer"));
+      },
+    },
+    {
+      key: "drive",
+      label: "Drives",
+      active: notificationCategory === "drive",
+      apply: () => {
+        setNotificationsUnreadOnly(false);
+        setNotificationCategory((current) => (current === "drive" ? "" : "drive"));
+      },
+    },
+  ];
+
+  const hasReadNotifications = notifications.some((item) => item.is_read);
+  const visibleNotifications = showAllNotifications
+    ? notifications
+    : notifications.slice(0, 20);
+
   const displayName = user?.username ?? "User";
   const roleLabel = user?.role ? user.role.replace(/_/g, " ") : "staff";
   const initials = displayName.slice(0, 2).toUpperCase();
@@ -320,83 +392,161 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                 {notificationsOpen && (
                   <div className="absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl">
-                    <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-4 py-3">
-                      <div>
-                        <h3 className="text-sm font-semibold text-gray-900">Notifications</h3>
-                        <p className="flex items-center gap-1.5 text-xs text-gray-500">
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              connected ? "bg-emerald-500" : "bg-gray-300"
-                            }`}
-                          />
-                          {unreadCount} unread · {connected ? "live" : "reconnecting"}
-                        </p>
+                    <div className="border-b border-gray-100 px-4 py-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-900">Notifications</h3>
+                          <p className="flex items-center gap-1.5 text-xs text-gray-500">
+                            <span
+                              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                                connected ? "bg-emerald-500" : "bg-gray-300"
+                              }`}
+                            />
+                            {unreadCount} unread · {connected ? "live" : "reconnecting"}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void markAllAsRead()}
+                            disabled={unreadCount === 0}
+                            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-300"
+                          >
+                            Mark all read
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void clearRead()}
+                            disabled={!hasReadNotifications}
+                            className="text-[11px] font-medium text-gray-500 hover:text-gray-700 disabled:cursor-not-allowed disabled:text-gray-300"
+                          >
+                            Clear read
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void markAllAsRead()}
-                        disabled={unreadCount === 0}
-                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 disabled:cursor-not-allowed disabled:text-gray-300"
+                      <div
+                        className="mt-2 flex flex-wrap gap-1"
+                        role="group"
+                        aria-label="Filter notifications"
                       >
-                        Mark all read
-                      </button>
+                        {notificationFilters.map((chip) => (
+                          <button
+                            key={chip.key}
+                            type="button"
+                            onClick={chip.apply}
+                            aria-pressed={chip.active}
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                              chip.active
+                                ? "bg-indigo-100 text-indigo-700"
+                                : "bg-gray-50 text-gray-500 hover:bg-gray-100"
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="max-h-80 overflow-y-auto">
+                    <div className="max-h-96 overflow-y-auto">
                       {notifications.length === 0 ? (
                         <div className="px-4 py-8 text-center">
                           <Bell className="mx-auto h-6 w-6 text-gray-300" />
                           <p className="mt-2 text-sm font-medium text-gray-600">
-                            No notifications yet
+                            {notificationsUnreadOnly
+                              ? "No unread notifications"
+                              : notificationCategory
+                                ? "Nothing in this category yet"
+                                : "No notifications yet"}
                           </p>
                           <p className="mt-0.5 text-xs text-gray-400">
-                            Verification updates, offer responses and deadline
-                            reminders are kept here.
+                            {notificationsUnreadOnly
+                              ? "You're all caught up."
+                              : "Verification updates, offer responses and deadline reminders are kept here."}
                           </p>
                         </div>
                       ) : (
-                        notifications.slice(0, 20).map((notification) => {
-                          const urgent =
-                            notification.severity === "warning" ||
-                            notification.severity === "critical";
-                          return (
-                            <button
-                              key={notification.id}
-                              type="button"
-                              onClick={() => openNotification(notification)}
-                              className={`flex w-full items-start gap-2.5 border-b border-gray-50 px-4 py-3 text-left last:border-b-0 hover:bg-gray-50 ${
-                                notification.is_read ? "" : "bg-indigo-50/40"
-                              }`}
-                            >
-                              <span
-                                className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
-                                  notification.is_read
-                                    ? "bg-transparent"
-                                    : urgent
-                                      ? "bg-amber-500"
-                                      : "bg-indigo-500"
+                        <>
+                          {visibleNotifications.map((notification) => {
+                            const urgent =
+                              notification.severity === "warning" ||
+                              notification.severity === "critical";
+                            return (
+                              <div
+                                key={notification.id}
+                                className={`flex items-start gap-1 border-b border-gray-50 pr-2 last:border-b-0 ${
+                                  notification.is_read ? "" : "bg-indigo-50/40"
                                 }`}
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span
-                                  className={`block truncate text-sm ${
-                                    notification.is_read
-                                      ? "font-medium text-gray-700"
-                                      : "font-semibold text-gray-900"
-                                  }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => openNotification(notification)}
+                                  className="flex min-w-0 flex-1 items-start gap-2.5 px-4 py-3 text-left hover:bg-gray-50/80"
                                 >
-                                  {notification.title}
-                                </span>
-                                <span className="mt-0.5 block text-xs leading-snug text-gray-600">
-                                  {notification.message}
-                                </span>
-                                <span className="mt-1 block text-[11px] text-gray-400">
-                                  {new Date(notification.created_at).toLocaleString()}
-                                </span>
-                              </span>
+                                  <span
+                                    className={`mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                                      notification.is_read
+                                        ? "bg-transparent"
+                                        : urgent
+                                          ? "bg-amber-500"
+                                          : "bg-indigo-500"
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span
+                                      className={`block truncate text-sm ${
+                                        notification.is_read
+                                          ? "font-medium text-gray-700"
+                                          : "font-semibold text-gray-900"
+                                      }`}
+                                    >
+                                      {notification.title}
+                                    </span>
+                                    <span className="mt-0.5 block text-xs leading-snug text-gray-600">
+                                      {notification.message}
+                                    </span>
+                                    <span className="mt-1 block text-[11px] text-gray-400">
+                                      {new Date(notification.created_at).toLocaleString()}
+                                    </span>
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    notification.is_read
+                                      ? void markOneAsUnread(notification.id)
+                                      : void markOneAsRead(notification.id)
+                                  }
+                                  className="mt-2 shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-indigo-600"
+                                  aria-label={
+                                    notification.is_read
+                                      ? "Mark as unread"
+                                      : "Mark as read"
+                                  }
+                                  title={
+                                    notification.is_read
+                                      ? "Mark as unread"
+                                      : "Mark as read"
+                                  }
+                                >
+                                  {notification.is_read ? (
+                                    <Circle className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                          {!showAllNotifications && notifications.length > 20 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllNotifications(true)}
+                              className="w-full border-t border-gray-100 px-4 py-2 text-xs font-semibold text-indigo-600 hover:bg-gray-50"
+                            >
+                              Show all {notifications.length}
                             </button>
-                          );
-                        })
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
